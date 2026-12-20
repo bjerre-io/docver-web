@@ -26,9 +26,15 @@ async function typeAtEnd(page: Page, text: string) {
 
 const status = (page: Page) => page.locator('.status');
 
+// The editor opens alone (formatted); these tests read the preview pane beside it.
+async function split(page: Page) {
+	await page.getByRole('button', { name: 'Split', exact: true }).click();
+}
+
 test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
 	await page.goto(editURL('design.md'));
 	await expect(page.locator('.cm-editor')).toBeVisible();
+	await split(page);
 	await typeAtEnd(page, '\n\nA paragraph typed in the browser.\n');
 	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
 	const drafts = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
@@ -52,6 +58,7 @@ test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
 
 test('lint marks a broken wiki link', async ({ page }) => {
 	await page.goto(editURL('design.md'));
+	await split(page);
 	await typeAtEnd(page, '\nSee [[no-such-doc]].\n');
 	await expect(page.locator('.cm-lint-marker-error').first()).toBeVisible({ timeout: 10_000 });
 	await expect(page.locator('.preview-pane .wikilink.broken')).toHaveText('no-such-doc');
@@ -61,6 +68,47 @@ test('lint marks a broken wiki link', async ({ page }) => {
 	await page.getByRole('button', { name: 'Discard my draft' }).click();
 	await expect(status(page)).toHaveText('Saved', { timeout: 10_000 });
 	await expect(page.locator('.cm-content')).not.toContainText('no-such-doc');
+});
+
+test('the editor is formatted by default, and Markdown on request', async ({ page }) => {
+	await page.goto(editURL('design.md'));
+	const content = page.locator('.cm-content');
+	// Not focused yet: the frontmatter is a card, not YAML.
+	await expect(content.locator('.cm-lp-frontmatter table.frontmatter')).toBeVisible();
+	await expect(content).not.toContainText('doc_type:');
+
+	await typeAtEnd(
+		page,
+		'\n## Formatted heading\n\nSome **bold** and [[overview]].\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nLast line.'
+	);
+	// The cursor is on the last line, so everything above it is drawn formatted.
+	await expect(content.locator('.cm-line.cm-lp-h2').last()).toHaveText('Formatted heading');
+	await expect(content.locator('.cm-lp-strong').last()).toHaveText('bold');
+	await expect(content.locator('.cm-lp-wiki').last()).toHaveText('overview');
+	await expect(content.locator('.cm-lp-table table')).toBeVisible();
+	await expect(content.locator('.cm-lp-mermaid svg').last()).toBeVisible({ timeout: 30_000 });
+
+	// The cursor in an element shows that element's Markdown; the rest stays formatted.
+	await content.locator('.cm-lp-strong').last().click();
+	await expect(content).toContainText('Some **bold** and overview.');
+	await content.locator('.cm-lp-wiki').last().click();
+	await expect(content).toContainText('Some bold and [[overview]].');
+
+	// Markdown: the plain text, remembered across reloads.
+	await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+	await expect(content).toContainText('## Formatted heading');
+	await expect(content).toContainText('| 1 | 2 |');
+	await expect(content.locator('.cm-lp-widget')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('.cm-content')).toContainText('doc_type:');
+	await page.getByRole('button', { name: 'Formatted', exact: true }).click();
+	await expect(page.locator('.cm-content .cm-lp-frontmatter')).toBeVisible();
+
+	// Leave nothing behind for the next test.
+	page.on('dialog', (d) => d.accept());
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	await page.getByRole('button', { name: 'Discard my draft' }).click();
+	await expect(status(page)).toHaveText('Saved', { timeout: 10_000 });
 });
 
 test('a draft whose file changed on the branch is merged', async ({ page }) => {

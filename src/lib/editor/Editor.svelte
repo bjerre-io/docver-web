@@ -11,6 +11,7 @@
 	import Doc from '../components/Doc.svelte';
 	import { render } from '../render/index.js';
 	import { extensions } from './setup.js';
+	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
 	import { ago, short, editURL, viewURL } from '../format.js';
@@ -51,7 +52,27 @@
 	let others = $state(untrack(() => props.drafts.others));
 	let myDrafts = $state(untrack(() => props.drafts.mine.map((d) => d.path)));
 	let theirs: FileAt | null = $state(null);
-	let mode: 'split' | 'source' | 'preview' = $state('split');
+	// Layout and view are remembered in this browser. The default is SilverBullet's: one
+	// pane, formatted (Markdown marks hidden except where the cursor is).
+	const pref = (k: string) => (typeof localStorage === 'undefined' ? null : localStorage.getItem('docver.' + k));
+	const savePref = (k: string, v: string) => {
+		try {
+			localStorage.setItem('docver.' + k, v);
+		} catch {}
+	};
+	const savedMode = pref('layout');
+	let mode: 'split' | 'source' | 'preview' = $state(savedMode === 'split' || savedMode === 'preview' ? savedMode : 'source');
+	let formatted = $state(pref('formatted') !== '0');
+	const live = new Compartment();
+	function setFormatted(on: boolean) {
+		formatted = on;
+		savePref('formatted', on ? '1' : '0');
+		view?.dispatch({ effects: live.reconfigure(on ? livePreview() : []) });
+	}
+	function setMode(m: typeof mode) {
+		mode = m;
+		savePref('layout', m);
+	}
 	let committing = $state(false);
 	let commitMsg = $state('');
 	let committedNote = $state('');
@@ -389,11 +410,12 @@
 						kind: set.kind,
 						onChange: changed,
 						onCommit: () => (committing = true),
-						onTogglePreview: () => (mode = mode === 'split' ? 'source' : 'split'),
+						onTogglePreview: () => setMode(mode === 'split' ? 'source' : 'split'),
 						onScroll: editorScrolled,
 						onPasteImages: pasteImages
 					}),
-					merge.of([])
+					merge.of([]),
+					live.of(formatted ? livePreview() : [])
 				]
 			})
 		});
@@ -437,10 +459,14 @@
 		<span class="small status {status}">{statusText}</span>
 		<span class="spacer"></span>
 		{#if committedNote}<span class="ok small">{committedNote}</span>{/if}
-		<div class="seg">
-			<button class:on={mode === 'source'} onclick={() => (mode = 'source')}>Source</button>
-			<button class:on={mode === 'split'} onclick={() => (mode = 'split')}>Split</button>
-			<button class:on={mode === 'preview'} onclick={() => (mode = 'preview')}>Preview</button>
+		<div class="seg" title="How the editor shows the text">
+			<button class:on={formatted} onclick={() => setFormatted(true)}>Formatted</button>
+			<button class:on={!formatted} onclick={() => setFormatted(false)}>Markdown</button>
+		</div>
+		<div class="seg" title="Mod-Shift-p: editor and preview side by side">
+			<button class:on={mode === 'source'} onclick={() => setMode('source')}>Editor</button>
+			<button class:on={mode === 'split'} onclick={() => setMode('split')}>Split</button>
+			<button class:on={mode === 'preview'} onclick={() => setMode('preview')}>Preview</button>
 		</div>
 		<button class="primary" onclick={() => (committing = true)} title="Mod-s: commit my drafts on this branch">Commit…</button>
 		{#if props.change}<a class="button" href="/s/{set.slug}/changes/{props.change.number}">Change #{props.change.number}</a>{/if}

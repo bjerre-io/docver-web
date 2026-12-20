@@ -3,7 +3,7 @@
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorState, type Extension } from '@codemirror/state';
-import { markdown } from '@codemirror/lang-markdown';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
@@ -109,7 +109,7 @@ export function extensions(h: Hooks): Extension[] {
 			{ key: 'Mod-Shift-p', preventDefault: true, run: () => (h.onTogglePreview(), true) }
 		]),
 		basicSetup,
-		markdown({ codeLanguages: languages }),
+		markdown({ base: markdownLanguage, codeLanguages: languages }),
 		EditorView.lineWrapping,
 		theme,
 		lintGutter(),
