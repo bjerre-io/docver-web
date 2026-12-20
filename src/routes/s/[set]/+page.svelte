@@ -97,7 +97,7 @@
 		{#each data.branches as b (b.name)}
 			<li><span class="mono">{b.name}</span> {short(b.head)}
 				{#if b.change} · <a href="/s/{set.slug}/changes/{b.change}">change #{b.change}</a>{/if}
-				{#if b.name !== 'main' && data.user?.canWrite} · <a href={editURL(set.slug, b.name)}>edit</a>{/if}</li>
+				{#if (b.name !== 'main' || set.policy?.editing !== 'reviewed') && data.user?.canWrite} · <a href={editURL(set.slug, b.name)}>edit</a>{/if}</li>
 		{/each}
 	</ul>
 </main>

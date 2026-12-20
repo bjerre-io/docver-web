@@ -3,13 +3,17 @@ import { ApiError, api, load as get, enc } from '#lib/server/api.js';
 import { editURL } from '#lib/format.js';
 import type { PageServerLoad } from './$types';
 
-// The editor: the branch's file and my draft of it, if I have one.
+// The editor: the branch's file and my draft of it, if I have one. A direct set is
+// edited in place on main (the default); a reviewed set only on its branches.
 export const load: PageServerLoad = async (event) => {
 	if (!event.locals.user?.canWrite) throw error(403, 'Editing needs the group docs-write.');
 	const set = event.params.set;
 	const s = encodeURIComponent(set);
-	const branch = event.url.searchParams.get('branch') ?? '';
-	if (!branch || branch === 'main') throw error(400, 'Edits go on a branch: start one from the set page.');
+	const { set: info } = await event.parent();
+	const direct = info.policy?.editing !== 'reviewed';
+	const branch = event.url.searchParams.get('branch') || (direct ? 'main' : '');
+	if (!branch || (branch === 'main' && !direct))
+		throw error(400, 'This set is reviewed: edits go on a branch. Start one from the set page.');
 	const q = `branch=${encodeURIComponent(branch)}`;
 	const [tree, drafts] = await Promise.all([
 		get<any>(event, `/sets/${s}/tree?ref=${encodeURIComponent(branch)}`),

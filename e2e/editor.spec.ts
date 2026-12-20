@@ -1,5 +1,5 @@
 // Needs: the docver dev backend (DEV_JSON: its info file, set "demo" with an accepted
-// change 1 and a branch feature/caching) and `DOCVER_DEV=1 vite dev` signed in as dan.
+// change 1 and a branch feature/caching, and the direct set "library") and `DOCVER_DEV=1 vite dev` signed in as dan.
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -170,4 +170,29 @@ test('pasting an image uploads it and inserts its fixed URL', async ({ page }) =
 	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
 	await page.getByRole('button', { name: 'Discard my draft' }).click();
 	await expect(status(page)).toHaveText('Saved', { timeout: 10_000 });
+});
+
+test('a direct set is edited in place on main', async ({ page }) => {
+	// The read view of main offers Edit; the editor opens on main without a branch.
+	await page.goto('/s/library/view/overview.md');
+	await page.getByRole('link', { name: 'Edit', exact: true }).click();
+	await expect(page).toHaveURL(/\/s\/library\/edit\/overview\.md\?branch=main/);
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	await typeAtEnd(page, '\n\nWritten straight into main.\n');
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	await page.keyboard.press('Control+s');
+	await page.getByPlaceholder('Message (what changed)').fill('Edited in place');
+	await page.keyboard.press('Enter');
+	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
+	const file = await api(dev.dan, 'GET', '/sets/library/files/overview.md?ref=main');
+	expect(file.body.content).toContain('Written straight into main.');
+	// And it reads back on main.
+	await page.goto('/s/library/view/overview.md');
+	await expect(page.locator('.doc')).toContainText('Written straight into main.');
+	// Without a branch the editor goes to main too.
+	await page.goto('/s/library/edit/overview.md');
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	// A reviewed set still refuses main.
+	const r = await page.goto('/s/demo/edit/design.md?branch=main');
+	expect(r?.status()).toBe(400);
 });

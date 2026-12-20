@@ -8,6 +8,8 @@
 	const set = $derived(data.set.slug);
 	const permalink = $derived(viewURL(set, data.path, data.commit));
 	const isBranch = $derived(data.ref !== 'main' && data.refs.branches.includes(data.ref));
+	// A direct set is edited in place: main is editable.
+	const editable = $derived(isBranch || (data.ref === 'main' && data.set.policy?.editing !== 'reviewed'));
 </script>
 
 <svelte:head><title>{data.title} · {data.set.title}</title></svelte:head>
@@ -25,7 +27,7 @@
 		</label>
 		<span class="muted mono" title={data.commit}>{short(data.commit)}</span>
 		<a class="button" href="/s/{set}/history?path={encodeURIComponent(data.path)}&ref={encodeURIComponent(data.ref)}">History</a>
-		{#if isBranch && data.user?.canWrite}<a class="button" href={editURL(set, data.ref, data.path)}>Edit</a>{/if}
+		{#if editable && data.user?.canWrite}<a class="button" href={editURL(set, data.ref, data.path)}>Edit</a>{/if}
 	</div>
 
 	<div style="display:grid;grid-template-columns:200px 1fr;gap:1.5rem;margin-top:1rem">
