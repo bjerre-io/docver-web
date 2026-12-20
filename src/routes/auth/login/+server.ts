@@ -17,5 +17,5 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		secure: url.protocol === 'https:',
 		maxAge: 600
 	});
-	throw redirect(303, await authorizeURL(env, flow.state, flow.nonce, flow.verifier));
+	throw redirect(303, await authorizeURL(env, flow.state, flow.nonce, flow.verifier), { external: [new URL(env.ISSUER).origin] });
 };
