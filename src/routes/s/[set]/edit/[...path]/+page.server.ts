@@ -1,0 +1,40 @@
+import { error, redirect } from '@sveltejs/kit';
+import { ApiError, api, load as get, enc } from '#lib/server/api.js';
+import { editURL } from '#lib/format.js';
+import type { PageServerLoad } from './$types';
+
+// The editor: the branch's file and my draft of it, if I have one.
+export const load: PageServerLoad = async (event) => {
+	if (!event.locals.user?.canWrite) throw error(403, 'Editing needs the group docs-write.');
+	const set = event.params.set;
+	const s = encodeURIComponent(set);
+	const branch = event.url.searchParams.get('branch') ?? '';
+	if (!branch || branch === 'main') throw error(400, 'Edits go on a branch: start one from the set page.');
+	const q = `branch=${encodeURIComponent(branch)}`;
+	const [tree, drafts] = await Promise.all([
+		get<any>(event, `/sets/${s}/tree?ref=${encodeURIComponent(branch)}`),
+		get<any>(event, `/sets/${s}/drafts?${q}`)
+	]);
+	const paths: string[] = tree.files.map((f: any) => f.path);
+	const path = event.params.path;
+	if (!path) {
+		const first =
+			drafts.mine[0]?.path ?? paths.find((p) => p.endsWith('.md') && !/^readme\.md$/i.test(p)) ?? paths.find((p) => p.endsWith('.md'));
+		throw redirect(303, first ? editURL(set, branch, first) : `/s/${set}`);
+	}
+	let file: any = null;
+	try {
+		file = await api(event, `/sets/${s}/files/${enc(path)}?ref=${encodeURIComponent(branch)}`);
+	} catch (e) {
+		if (!(e instanceof ApiError && e.status === 404)) throw e;
+	}
+	let draft: any = null;
+	try {
+		draft = await api(event, `/sets/${s}/drafts/file?${q}&path=${encodeURIComponent(path)}`);
+	} catch (e) {
+		if (!(e instanceof ApiError && e.status === 404)) throw e;
+	}
+	const changes = await get<{ changes: any[] }>(event, `/sets/${s}/changes`);
+	const change = changes.changes.find((c) => c.branch === branch && !['accepted', 'abandoned'].includes(c.state)) ?? null;
+	return { branch, path, head: tree.commit, paths, file, draft, drafts, change };
+};

@@ -1,0 +1,93 @@
+// The editor's calls to docver, through the app's same-origin /api proxy.
+export class HttpError extends Error {
+	constructor(
+		public status: number,
+		public problem: Record<string, any>
+	) {
+		super(String(problem.detail ?? problem.title ?? `HTTP ${status}`));
+	}
+}
+
+async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ body: T; etag: string | null }> {
+	const init: RequestInit = { method, headers: { ...headers }, credentials: 'same-origin' };
+	if (body instanceof Blob) init.body = body;
+	else if (body !== undefined) {
+		init.body = JSON.stringify(body);
+		(init.headers as Record<string, string>)['content-type'] = 'application/json';
+	}
+	if (method === 'POST') (init.headers as Record<string, string>)['idempotency-key'] ??= crypto.randomUUID();
+	const r = await fetch('/api/v1' + url, init);
+	const text = await r.text();
+	let parsed: any = null;
+	try {
+		parsed = text ? JSON.parse(text) : null;
+	} catch {
+		parsed = { detail: text.slice(0, 200) };
+	}
+	if (!r.ok) throw new HttpError(r.status, parsed ?? {});
+	return { body: parsed as T, etag: r.headers.get('etag') };
+}
+
+export interface Draft {
+	branch: string;
+	path: string;
+	username: string;
+	content?: string | null;
+	deleted: boolean;
+	base_commit: string;
+	base_blob_sha?: string;
+	version: number;
+	updated_at: string;
+	status?: 'clean' | 'conflict' | 'unchanged' | 'branch-gone';
+}
+
+export interface FileAt {
+	path: string;
+	ref: string;
+	content: string;
+	blob_sha: string;
+	commit: string;
+}
+
+export function makeClient(set: string, branch: string) {
+	const s = encodeURIComponent(set);
+	const b = encodeURIComponent(branch);
+	const fq = (path: string) => `/sets/${s}/drafts/file?branch=${b}&path=${encodeURIComponent(path)}`;
+	return {
+		async saveDraft(path: string, content: string | null, base_commit: string, base_blob_sha: string, version: number) {
+			const h: Record<string, string> = version > 0 ? { 'if-match': `"${version}"` } : {};
+			return (await call<Draft>('PUT', fq(path), { content, base_commit, base_blob_sha }, h)).body;
+		},
+		async getDraft(path: string): Promise<Draft | null> {
+			try {
+				return (await call<Draft>('GET', fq(path))).body;
+			} catch (e) {
+				if (e instanceof HttpError && e.status === 404) return null;
+				throw e;
+			}
+		},
+		async discard(path: string) {
+			await call('DELETE', fq(path));
+		},
+		async drafts() {
+			return (await call<{ head: string; mine: Draft[]; others: { username: string; paths: string[]; updated_at: string }[] }>('GET', `/sets/${s}/drafts?branch=${b}`)).body;
+		},
+		async commit(message: string, paths?: string[]) {
+			return (await call<{ commit: string; committed: string[]; unchanged?: string[] }>('POST', `/sets/${s}/drafts/commit`, { branch, message, ...(paths ? { paths } : {}) })).body;
+		},
+		async fileAt(path: string, ref = branch): Promise<FileAt | null> {
+			const enc = path.split('/').map(encodeURIComponent).join('/');
+			try {
+				return (await call<FileAt>('GET', `/sets/${s}/files/${enc}?ref=${encodeURIComponent(ref)}`)).body;
+			} catch (e) {
+				if (e instanceof HttpError && e.status === 404) return null;
+				throw e;
+			}
+		},
+		async upload(file: Blob, alt: string) {
+			return (await call<{ url: string; markdown: string }>('POST', `/assets?alt=${encodeURIComponent(alt)}`, file, { 'content-type': file.type || 'application/octet-stream' })).body;
+		}
+	};
+}
+
+export type Client = ReturnType<typeof makeClient>;

@@ -1,0 +1,127 @@
+// Needs: the docver dev backend (DEV_JSON: its info file, set "demo" with an accepted
+// change 1 and a branch feature/caching) and `DOCVER_DEV=1 vite dev` signed in as dan.
+import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const dev = JSON.parse(readFileSync(process.env.DEV_JSON!, 'utf8'));
+const branch = 'feature/caching';
+const editURL = (p: string) => `/s/demo/edit/${p}?branch=${encodeURIComponent(branch)}`;
+
+async function api(token: string, method: string, path: string, body?: unknown) {
+	const r = await fetch(dev.api + '/v1' + path, {
+		method,
+		headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+	const text = await r.text();
+	return { status: r.status, body: text ? JSON.parse(text) : null };
+}
+
+async function typeAtEnd(page: Page, text: string) {
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('Control+End');
+	// insertText: no auto-indent, so fences and paragraphs land as written.
+	await page.keyboard.insertText(text);
+}
+
+const status = (page: Page) => page.locator('.status');
+
+test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
+	await page.goto(editURL('design.md'));
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	await typeAtEnd(page, '\n\nA paragraph typed in the browser.\n');
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	const drafts = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
+	expect(drafts.body.mine.map((d: any) => d.path)).toEqual(['design.md']);
+	await expect(page.locator('.preview-pane .doc')).toContainText('A paragraph typed in the browser.');
+
+	await typeAtEnd(page, '\n```mermaid\nflowchart LR\n  Web --> Docver\n```\n');
+	await expect(page.locator('.preview-pane figure.mermaid svg').last()).toBeVisible({ timeout: 30_000 });
+
+	// Mod-s: commit with a message.
+	await page.keyboard.press('Control+s');
+	await page.getByPlaceholder('Message (what changed)').fill('Typed in the browser');
+	await page.keyboard.press('Enter');
+	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
+	const file = await api(dev.dan, 'GET', `/sets/demo/files/design.md?ref=${encodeURIComponent(branch)}`);
+	expect(file.body.content).toContain('A paragraph typed in the browser.');
+	expect(file.body.content).toContain('Web --> Docver');
+	const after = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
+	expect(after.body.mine).toEqual([]);
+});
+
+test('lint marks a broken wiki link', async ({ page }) => {
+	await page.goto(editURL('design.md'));
+	await typeAtEnd(page, '\nSee [[no-such-doc]].\n');
+	await expect(page.locator('.cm-lint-marker-error').first()).toBeVisible({ timeout: 10_000 });
+	await expect(page.locator('.preview-pane .wikilink.broken')).toHaveText('no-such-doc');
+	// Leave nothing behind for the next test.
+	page.on('dialog', (d) => d.accept());
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	await page.getByRole('button', { name: 'Discard my draft' }).click();
+	await expect(status(page)).toHaveText('Saved', { timeout: 10_000 });
+	await expect(page.locator('.cm-content')).not.toContainText('no-such-doc');
+});
+
+test('a draft whose file changed on the branch is merged', async ({ page }) => {
+	await page.goto(editURL('requirements.md'));
+	await typeAtEnd(page, '\n\nDan wrote this.\n');
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+
+	// Eve commits to the same file.
+	const f = await api(dev.eve, 'GET', `/sets/demo/files/requirements.md?ref=${encodeURIComponent(branch)}`);
+	const tree = await api(dev.eve, 'GET', `/sets/demo/tree?ref=${encodeURIComponent(branch)}`);
+	const c = await api(dev.eve, 'POST', '/sets/demo/commits', {
+		branch,
+		base_commit: tree.body.commit,
+		message: "Eve's edit",
+		changes: [{ op: 'put', path: 'requirements.md', content: f.body.content + '\nEve wrote this.\n', blob_sha: f.body.blob_sha }]
+	});
+	expect(c.status).toBe(201);
+
+	// Opening the file again finds the conflict and shows the merge view.
+	await page.reload();
+	await expect(page.getByText('This file changed on')).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('.cm-changedLine, .cm-deletedChunk').first()).toBeVisible();
+	// Keep both: put Eve's line back, then finish.
+	await typeAtEnd(page, '\nEve wrote this.\n');
+	await page.getByRole('button', { name: 'Done merging' }).click();
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	const d = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
+	expect(d.body.mine.find((x: any) => x.path === 'requirements.md').status).toBe('clean');
+
+	await page.keyboard.press('Control+s');
+	await page.getByPlaceholder('Message (what changed)').fill('Merged with Eve');
+	await page.keyboard.press('Enter');
+	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
+	const after = await api(dev.dan, 'GET', `/sets/demo/files/requirements.md?ref=${encodeURIComponent(branch)}`);
+	expect(after.body.content).toContain('Dan wrote this.');
+	expect(after.body.content).toContain('Eve wrote this.');
+});
+
+test('the read view draws Mermaid and copies Markdown', async ({ page }) => {
+	await page.goto(`/s/demo/view/design.md?ref=${encodeURIComponent(branch)}`);
+	await expect(page.locator('figure.mermaid svg').first()).toBeVisible({ timeout: 30_000 });
+	await page.getByRole('button', { name: 'Copy Markdown' }).click();
+	const clip = await page.evaluate(() => navigator.clipboard.readText());
+	expect(clip).toContain('A paragraph typed in the browser.');
+	expect(clip).not.toMatch(/^---/); // frontmatter left out by default
+});
+
+test('pasting an image uploads it and inserts its fixed URL', async ({ page }) => {
+	await page.goto(editURL('design.md'));
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('Control+End');
+	await page.evaluate(() => {
+		// A 1x1 GIF.
+		const bytes = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='), (c) => c.charCodeAt(0));
+		const dt = new DataTransfer();
+		dt.items.add(new File([bytes], 'pixel.gif', { type: 'image/gif' }));
+		document.querySelector('.cm-content')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+	});
+	await expect(page.locator('.cm-content')).toContainText(/!\[pixel\]\(http:\/\/localhost:5173\/a\/[0-9a-f]{64}\.gif\)/, { timeout: 15_000 });
+	page.on('dialog', (d) => d.accept());
+	await expect(status(page)).toHaveText(/Saved \(draft/, { timeout: 15_000 });
+	await page.getByRole('button', { name: 'Discard my draft' }).click();
+	await expect(status(page)).toHaveText('Saved', { timeout: 10_000 });
+});
