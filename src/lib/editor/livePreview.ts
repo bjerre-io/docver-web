@@ -265,7 +265,7 @@ const theme = EditorView.theme({
 	'.cm-lp-codeblock, .cm-lp-raw': { fontFamily: MONO_FONT, fontSize: '0.88em', backgroundColor: 'var(--code)' },
 	'.cm-lp-hr': { borderBottom: '1px solid var(--line)', lineHeight: '0.8' },
 	'.cm-lp-bullet': { color: 'var(--muted)', display: 'inline-block', width: '0.8em' },
-	'.cm-lp-widget': { display: 'block', padding: '0.2rem 0.6rem', cursor: 'text' },
+	'.cm-lp-widget': { display: 'block', padding: '0.2rem 0.6rem', cursor: 'text', whiteSpace: 'normal', overflowWrap: 'break-word', wordBreak: 'normal' },
 	'span.cm-lp-img': { display: 'inline-block', padding: '0.2rem 0' },
 	'.cm-lp-img img': { maxWidth: '100%', verticalAlign: 'middle' },
 	'.cm-lp-table table, .cm-lp-frontmatter table': { margin: '0.3rem 0 !important' },

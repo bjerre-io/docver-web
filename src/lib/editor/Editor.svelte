@@ -533,14 +533,16 @@
 	.seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
 	.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 	.seg button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-	.body { flex: 1; display: grid; grid-template-columns: 220px 1fr 1fr; min-height: 0; }
-	.body.source { grid-template-columns: 220px 1fr 0; }
-	.body.preview { grid-template-columns: 220px 0 1fr; }
+	/* minmax(0, 1fr): a wide table or diagram scrolls inside its pane instead of widening
+	   it. One-pane layouts have two columns: the hidden pane takes no grid cell, so a
+	   0-width column for it would catch the visible one. */
+	.body { flex: 1; display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+	.body.source, .body.preview { grid-template-columns: 220px minmax(0, 1fr); }
 	.body.source .preview-pane, .body.preview .editor { display: none; }
 	.tree { border-right: 1px solid var(--line); padding: 0.6rem; overflow: auto; background: var(--bg2); }
 	.tree a.cur { font-weight: 600; }
 	.tree-actions { display: grid; gap: 0.4rem; margin-top: 1rem; justify-items: start; }
-	.editor { min-height: 0; overflow: hidden; border-right: 1px solid var(--line); }
+	.editor { min-height: 0; min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
 	.editor :global(.cm-editor) { height: 100%; }
-	.preview-pane { overflow: auto; padding: 1rem 1.4rem 40vh; min-height: 0; }
+	.preview-pane { overflow: auto; padding: 1rem 1.4rem 40vh; min-height: 0; min-width: 0; }
 </style>
