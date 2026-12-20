@@ -94,14 +94,12 @@ test('the editor is formatted by default, and Markdown on request', async ({ pag
 	await content.locator('.cm-lp-wiki').last().click();
 	await expect(content).toContainText('Some bold and [[overview]].');
 
-	// Markdown: the plain text, remembered across reloads.
+	// Markdown: the plain text, for this page only; a reload opens formatted again.
 	await page.getByRole('button', { name: 'Markdown', exact: true }).click();
 	await expect(content).toContainText('## Formatted heading');
 	await expect(content).toContainText('| 1 | 2 |');
 	await expect(content.locator('.cm-lp-widget')).toHaveCount(0);
 	await page.reload();
-	await expect(page.locator('.cm-content')).toContainText('doc_type:');
-	await page.getByRole('button', { name: 'Formatted', exact: true }).click();
 	await expect(page.locator('.cm-content .cm-lp-frontmatter')).toBeVisible();
 
 	// Leave nothing behind for the next test.

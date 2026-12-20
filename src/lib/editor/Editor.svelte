@@ -52,8 +52,9 @@
 	let others = $state(untrack(() => props.drafts.others));
 	let myDrafts = $state(untrack(() => props.drafts.mine.map((d) => d.path)));
 	let theirs: FileAt | null = $state(null);
-	// Layout and view are remembered in this browser. The default is SilverBullet's: one
-	// pane, formatted (Markdown marks hidden except where the cursor is).
+	// The layout is remembered in this browser; the default is one pane. The editor always
+	// opens formatted, as in SilverBullet (Markdown marks hidden except where the cursor is):
+	// Markdown is a toggle for the current page only, never remembered.
 	const pref = (k: string) => (typeof localStorage === 'undefined' ? null : localStorage.getItem('docver.' + k));
 	const savePref = (k: string, v: string) => {
 		try {
@@ -62,11 +63,10 @@
 	};
 	const savedMode = pref('layout');
 	let mode: 'split' | 'source' | 'preview' = $state(savedMode === 'split' || savedMode === 'preview' ? savedMode : 'source');
-	let formatted = $state(pref('formatted') !== '0');
+	let formatted = $state(true);
 	const live = new Compartment();
 	function setFormatted(on: boolean) {
 		formatted = on;
-		savePref('formatted', on ? '1' : '0');
 		view?.dispatch({ effects: live.reconfigure(on ? livePreview() : []) });
 	}
 	function setMode(m: typeof mode) {
