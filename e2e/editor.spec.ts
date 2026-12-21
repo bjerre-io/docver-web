@@ -434,3 +434,57 @@ test('work: a change moves through stages, a QA run is recorded, coverage shows'
 	await gap.click();
 	await expect(nav.locator('a.uncovered').first()).toBeVisible();
 });
+
+test('comments in the editor; a share link lets a guest comment; revoking ends it', async ({ page, browser }) => {
+	await page.goto('/s/library/edit/spec/design.md');
+	const line = page.locator('.cm-line', { hasText: 'How the library works.' });
+	await line.click();
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Shift+End');
+	await page.getByRole('tab', { name: /Comments/ }).click();
+	await page.getByRole('button', { name: 'Comment…' }).click();
+	const panel = page.locator('aside.side .comments');
+	await expect(panel.locator('.quote.static')).toHaveText('How the library works.');
+	await panel.getByPlaceholder('Comment').fill('Which library?');
+	await panel.getByRole('button', { name: 'Comment', exact: true }).click();
+	await expect(panel.locator('article.thread')).toContainText('Which library?');
+	await expect(page.locator('.cm-comment')).toHaveText('How the library works.');
+	await expect(page.getByRole('tab', { name: 'Comments (1)' })).toBeVisible();
+
+	// A share link, shown once.
+	await panel.getByRole('button', { name: 'Make a link' }).click();
+	const url = await panel.locator('.made input').inputValue();
+	expect(url).toMatch(/\/shared\/[A-Za-z0-9_-]{30,}$/);
+
+	// A guest: a fresh browser, never signed in.
+	const guest = await (await browser.newContext()).newPage();
+	await guest.goto(url);
+	await expect(guest.locator('article.doc')).toContainText('How the library works.');
+	await expect(guest.locator('mark.c')).toHaveText('How the library works.');
+	await expect(guest.locator('aside')).toContainText('Which library?');
+	await guest.locator('article.doc h2', { hasText: 'Checkout' }).evaluate((h) => {
+		const r = document.createRange();
+		r.selectNodeContents(h);
+		getSelection()!.removeAllRanges();
+		getSelection()!.addRange(r);
+	});
+	await expect(guest.locator('form .quote')).toHaveText('Checkout');
+	await guest.getByPlaceholder('Your name').first().fill('Ann Guest');
+	await guest.getByPlaceholder('Comment').fill('What does it cost?');
+	await guest.getByRole('button', { name: 'Comment', exact: true }).click();
+	await expect(guest.locator('.thread', { hasText: 'What does it cost?' })).toContainText('Ann Guest');
+	await expect(guest.locator('mark.c', { hasText: 'Checkout' })).toBeVisible();
+
+	// Back in the editor: the guest's comment, marked; resolve it; revoke the link.
+	await page.reload();
+	await page.getByRole('tab', { name: /Comments/ }).click();
+	const theirs = panel.locator('article.thread', { hasText: 'What does it cost?' });
+	await expect(theirs).toContainText('guest');
+	await theirs.getByRole('button', { name: 'Resolve' }).click();
+	await expect(page.getByRole('tab', { name: 'Comments (1)' })).toBeVisible();
+	await expect(panel.locator('.link-row')).toContainText('1 comment');
+	await panel.locator('.link-row').getByRole('button', { name: 'Revoke' }).click();
+	await expect(panel.locator('.link-row')).toHaveCount(0);
+	await guest.reload();
+	await expect(guest.locator('body')).toContainText("This link doesn't work");
+});

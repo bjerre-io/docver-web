@@ -100,6 +100,28 @@ export function makeClient(set: string, branch: string) {
 		async library() {
 			return (await call<{ docs: DocMeta[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
 		},
+		/** Comment threads on a document, open and resolved. */
+		async threads(path: string) {
+			return (await call<{ threads: Thread[] }>('GET', `/comments?set=${s}&path=${encodeURIComponent(path)}`)).body.threads;
+		},
+		async comment(t: { path: string; quote: string; prefix: string; suffix: string; commit: string; body: string }) {
+			return (await call<Thread>('POST', `/sets/${s}/comments`, t)).body;
+		},
+		async reply(id: number, body: string) {
+			return (await call<Thread>('POST', `/comments/${id}/replies`, { body })).body;
+		},
+		async resolve(id: number, resolved: boolean) {
+			return (await call<Thread>('POST', `/comments/${id}/resolve`, { resolved })).body;
+		},
+		async shares(path: string) {
+			return (await call<{ shares: ShareLink[] }>('GET', `/sets/${s}/shares?path=${encodeURIComponent(path)}`)).body.shares;
+		},
+		async share(path: string, days: number) {
+			return (await call<ShareLink>('POST', `/sets/${s}/shares`, { path, days })).body;
+		},
+		async revokeShare(id: number) {
+			await call('POST', `/shares/${id}/revoke`);
+		},
 		/** Each spec document with the QA documents that link to it. */
 		async coverage() {
 			return (await call<{ spec: { path: string; title: string; covered_by: { path: string; title: string; last_run?: string; last_result?: string }[] }[] }>('GET', `/sets/${s}/coverage`)).body.spec;
@@ -133,4 +155,32 @@ export interface DocMeta {
 	stage?: string;
 	last_run?: string;
 	last_result?: string;
+}
+
+export interface Comment {
+	id: number;
+	author: string;
+	guest?: boolean;
+	via: string;
+	body: string;
+	created_at: string;
+}
+export interface Thread extends Comment {
+	path: string;
+	quote: string;
+	prefix: string;
+	suffix: string;
+	resolved_at?: string;
+	resolved_by?: string;
+	replies: Comment[];
+}
+export interface ShareLink {
+	id: number;
+	path: string;
+	created_by: string;
+	created_at: string;
+	expires_at: string;
+	revoked_at?: string;
+	token?: string;
+	comments: number;
 }

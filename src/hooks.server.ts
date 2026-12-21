@@ -4,9 +4,10 @@ import type { Handle } from '@sveltejs/kit/hooks';
 import { readSession, writeSession, clearSession } from '#lib/server/session.js';
 import { refresh } from '#lib/server/oidc.js';
 
-// Paths that work without signing in: sign-in itself and the images (public on
+// Paths that work without signing in: sign-in itself, share links (the token is the
+// permission, checked by docver) and the images (public on
 // purpose, so the fixed URLs resolve anywhere; see the design).
-const open = (p: string) => p.startsWith('/auth/') || p.startsWith('/a/');
+const open = (p: string) => p.startsWith('/auth/') || p.startsWith('/a/') || p.startsWith('/shared/');
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.user = null;

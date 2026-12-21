@@ -18,7 +18,9 @@
 	import { templateFor } from '../library.js';
 	import { page } from '$app/state';
 	import { stages, results, stageOf, setFrontmatter, appendRun, runLine, stageLabel } from '../work.js';
-	import type { DocMeta } from './client.js';
+	import type { DocMeta, Thread, ShareLink } from './client.js';
+	import Comments from './Comments.svelte';
+	import { commentMarks, plainQuote, locate } from './comments.js';
 	import { ORDER_FILE, readOrder, writeOrder, drop, dirOf, nameOf, type Order } from '../order.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
@@ -400,7 +402,47 @@
 	}
 
 	// The right panel, and comparing or restoring versions.
-	let tab: 'doc' | 'pending' | 'history' = $state('doc');
+	let tab: 'doc' | 'pending' | 'history' | 'comments' = $state('doc');
+
+	// Comments: threads on this document, highlighted where their quote is.
+	const marks = new Compartment();
+	let threads: Thread[] = $state([]);
+	let shares: ShareLink[] = $state([]);
+	let focusedThread: number | null = $state(null);
+	const canShare = $derived(!!(page.data.user as any)?.canWrite && branch === 'main');
+	const openCount = $derived(threads.filter((t) => !t.resolved_at).length);
+	async function loadThreads() {
+		try {
+			threads = await client.threads(path);
+		} catch {
+			return;
+		}
+		view?.dispatch({ effects: marks.reconfigure(commentMarks(threads.filter((t) => !t.resolved_at), openThread)) });
+	}
+	async function loadShares() {
+		if (canShare) shares = await client.shares(path).catch(() => []);
+	}
+	function openThread(id: number) {
+		tab = 'comments';
+		focusedThread = id;
+	}
+	function selectionQuote() {
+		const sel = view?.state.selection.main;
+		if (!sel || sel.empty) return null;
+		const doc = view.state.doc.toString();
+		const raw = doc.slice(sel.from, sel.to);
+		const plain = plainQuote(raw);
+		if (!plain) return null;
+		return { quote: plain === raw.trim() ? raw.trim() : plain, prefix: doc.slice(Math.max(0, sel.from - 32), sel.from), suffix: doc.slice(sel.to, sel.to + 32) };
+	}
+	function focusThread(t: Thread) {
+		focusedThread = t.id;
+		const r = locate(view.state.doc.toString(), t);
+		if (r) {
+			view.dispatch({ selection: { anchor: r[0], head: r[1] }, effects: EditorView.scrollIntoView(r[0], { y: 'center' }) });
+			view.focus();
+		}
+	}
 	let historyTick = $state(0);
 	let diffing: string | null = $state(null); // what the editor's text is compared with
 	let viewing: (Commit & { content: string; html: string; latest: boolean }) | null = $state(null);
@@ -674,6 +716,7 @@
 						onPasteImages: pasteImages
 					}),
 					merge.of([]),
+					marks.of([]),
 					live.of(formatted ? livePreview() : []),
 					EditorView.domEventHandlers({ mousedown: linkClick })
 				]
@@ -681,6 +724,8 @@
 		});
 		rerender();
 		loadLibrary();
+		loadThreads();
+		loadShares();
 		// A #heading in the URL (from a [[doc#heading]] link) scrolls there.
 		const want = decodeURIComponent(location.hash.slice(1));
 		if (want) {
@@ -834,15 +879,24 @@
 		{/if}
 		<aside class="side" aria-label="About this document">
 			<div class="tabs small" role="tablist">
-				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')}>Document</button>
+				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')} title="Outline and links">Outline</button>
 				<button role="tab" aria-selected={tab === 'pending'} class:on={tab === 'pending'} onclick={() => (tab = 'pending')}>Uncommitted{myDrafts.length ? ` (${myDrafts.length})` : ''}</button>
 				<button role="tab" aria-selected={tab === 'history'} class:on={tab === 'history'} onclick={() => (tab = 'history')}>History</button>
+				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
 			</div>
 			{#if tab === 'doc'}
 				<Context set={set.slug} {branch} {headings} {links} {backlinks} {titles} onHeading={toLine} />
 			{:else if tab === 'pending'}
 				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
 					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />
+			{:else if tab === 'comments'}
+				<Comments {threads} focused={focusedThread} selection={selectionQuote} onFocus={focusThread}
+					onStart={async (q, body) => { await client.comment({ path, quote: q?.quote ?? '', prefix: q?.prefix ?? '', suffix: q?.suffix ?? '', commit: base.commit, body }); await loadThreads(); }}
+					onReply={async (id, body) => { await client.reply(id, body); await loadThreads(); }}
+					onResolve={async (id, r) => { await client.resolve(id, r); await loadThreads(); }}
+					{canShare} {shares}
+					onShare={async (days) => { const s = await client.share(path, days); await loadShares(); return s; }}
+					onRevoke={async (id) => { await client.revokeShare(id); await loadShares(); }} />
 			{:else}
 				<History {client} set={set.slug} {path} viewing={viewing?.commit ?? null} refresh={historyTick} onOpen={openVersion} />
 			{/if}
@@ -866,8 +920,8 @@
 	/* minmax(0, 1fr): a wide table or diagram scrolls inside its pane instead of widening
 	   it. One-pane layouts have two columns: the hidden pane takes no grid cell, so a
 	   0-width column for it would catch the visible one. */
-	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 290px; min-height: 0; }
-	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 290px; }
+	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; min-height: 0; }
+	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 320px; }
 	@media (max-width: 1100px) { .body { grid-template-columns: 200px minmax(0, 1fr); } .body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); } .body .side { display: none; } }
 	.editor { min-height: 0; min-width: 0; overflow: hidden; }
 	.editor :global(.cm-content) { max-width: 820px; margin: 0 auto; padding: 1.2rem 1.6rem 40vh; }
@@ -891,9 +945,9 @@
 	.vbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.4rem 1rem; border-bottom: 1px solid var(--line); background: var(--bg); }
 	.vdoc { overflow: auto; padding: 1.2rem 1.6rem 40vh; }
 	.vdoc :global(.doc) { margin: 0 auto; background: var(--bg); padding: 1rem 1.4rem; border-radius: var(--radius); }
-	.side { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg2); padding: 0.5rem 0.7rem; }
-	.tabs { display: flex; gap: 0.2rem; margin-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
-	.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 0.3rem 0.4rem; color: var(--muted); }
+	.side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overflow-x: hidden; min-width: 0; border-left: 1px solid var(--line); background: var(--bg2); padding: 0.5rem 0.7rem; }
+	.tabs { display: flex; gap: 0; margin-bottom: 0.6rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; flex-shrink: 0; border-bottom: 1px solid var(--line); }
+	.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 0.3rem 0.35rem; white-space: nowrap; color: var(--muted); }
 	.tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 	.bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 	.versions { position: relative; }
