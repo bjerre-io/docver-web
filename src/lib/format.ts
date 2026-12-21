@@ -23,5 +23,6 @@ export const stateLabel: Record<string, string> = {
 export const enc = (s: string) => s.split('/').map(encodeURIComponent).join('/');
 export const viewURL = (set: string, path: string, ref = 'main') =>
 	`/s/${set}/view/${enc(path)}` + (ref && ref !== 'main' ? `?ref=${encodeURIComponent(ref)}` : '');
+// main needs no ?branch= : a direct set's editor opens main.
 export const editURL = (set: string, branch: string, path = '') =>
-	`/s/${set}/edit/${enc(path)}?branch=${encodeURIComponent(branch)}`;
+	`/s/${set}/edit/${enc(path)}` + (branch && branch !== 'main' ? `?branch=${encodeURIComponent(branch)}` : '');

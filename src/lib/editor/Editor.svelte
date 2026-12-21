@@ -9,7 +9,9 @@
 	import { EditorState, Compartment } from '@codemirror/state';
 	import { unifiedMergeView } from '@codemirror/merge';
 	import Doc from '../components/Doc.svelte';
-	import { render } from '../render/index.js';
+	import Tree from './Tree.svelte';
+	import Context from './Context.svelte';
+	import { render, resolveWiki } from '../render/index.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
@@ -91,12 +93,70 @@
 	let view: EditorView;
 	const merge = new Compartment();
 
-	// Preview, debounced.
+	// Preview, outline and links, debounced.
 	let html = $state('');
+	let headings: { level: number; text: string; line: number }[] = $state([]);
 	let renderTimer: ReturnType<typeof setTimeout>;
 	const allPaths = () => Array.from(new Set([...props.paths, ...myDrafts, path]));
 	function rerender() {
-		html = render(text, { paths: allPaths(), path, link: (p, h) => viewURL(set.slug, p, branch) + (h ? '#' + h : '') }).html;
+		const r = render(text, { paths: allPaths(), path, link: (p, h) => editURL(set.slug, branch, p) + (h ? '#' + h : '') });
+		html = r.html;
+		headings = r.headings.filter((h) => h.level <= 4);
+	}
+	// [[links]] in the text, outside fenced code.
+	const wikiRe = /\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g;
+	const links = $derived.by(() => {
+		const out = new Map<string, string>();
+		const body = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, '').replace(/`[^`\n]*`/g, '');
+		for (const m of body.matchAll(wikiRe)) {
+			const p = resolveWiki(m[1], allPaths());
+			if (p && p !== path && !out.has(p)) out.set(p, m[3] || m[1]);
+		}
+		return [...out].map(([p, label]) => ({ path: p, label }));
+	});
+	// Titles and kinds from the library index (main), and what links here.
+	let titles: Record<string, string> = $state({});
+	let backlinks: any[] | null = $state(null);
+	async function loadLibrary() {
+		try {
+			const docs = await client.library();
+			titles = Object.fromEntries(docs.map((d) => [d.path, d.title]));
+			if (branch === 'main') backlinks = await client.backlinks(path);
+		} catch {
+			/* the panel stays without them */
+		}
+	}
+	function toLine(line: number) {
+		if (!view) return;
+		const l = view.state.doc.line(Math.min(line + 1, view.state.doc.lines));
+		view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: 'start', yMargin: 12 }) });
+		view.focus();
+	}
+	/** A click on a [[link]] in the formatted editor (Mod-click in Markdown) opens it here. */
+	function linkClick(e: MouseEvent, v: EditorView): boolean {
+		const el = (e.target as Element).closest('.cm-lp-wiki, .cm-lp-link');
+		if (!(el && formatted) && !(e.ctrlKey || e.metaKey)) return false;
+		const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+		if (pos == null) return false;
+		const line = v.state.doc.lineAt(pos);
+		for (const m of line.text.matchAll(wikiRe)) {
+			const from = line.from + (m.index ?? 0);
+			if (pos < from || pos > from + m[0].length) continue;
+			const p = resolveWiki(m[1], allPaths());
+			const anchor = m[2] ? m[2].slice(1).trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-') : '';
+			e.preventDefault();
+			goto(editURL(set.slug, branch, p ?? m[1].trim() + '.md') + (anchor ? '#' + anchor : ''));
+			return true;
+		}
+		const md = /\[[^\]]*\]\(([^)\s]+)[^)]*\)/g;
+		for (const m of line.text.matchAll(md)) {
+			const from = line.from + (m.index ?? 0);
+			if (pos < from || pos > from + m[0].length || !/^https?:/.test(m[1])) continue;
+			e.preventDefault();
+			window.open(m[1], '_blank', 'noopener');
+			return true;
+		}
+		return false;
 	}
 	$effect(() => {
 		text;
@@ -306,22 +366,57 @@
 		myDrafts = myDrafts.filter((p) => p !== path);
 	}
 
-	async function toggleDelete() {
-		if (!deleted && !confirm(`Delete ${path} on ${branch}? It goes when your drafts are committed.`)) return;
-		deleted = !deleted;
-		saved = '\u0000';
-		await save();
-	}
-
-	function newFile() {
-		const p = prompt('New file (e.g. notes/meeting.md):', '');
-		if (!p) return;
-		const clean = p.trim().replace(/^\/+/, '');
+	function cleanPath(p: string | null): string | null {
+		if (!p) return null;
+		let clean = p.trim().replace(/^\/+/, '');
+		if (clean && !/\.[a-z0-9]+$/i.test(clean)) clean += '.md';
 		if (!clean || clean.split('/').some((s) => s === '..' || s === '.' || s === '') || clean.startsWith('.git/')) {
 			alert('Not a valid path');
-			return;
+			return null;
 		}
-		goto(editURL(set.slug, branch, clean));
+		return clean;
+	}
+	function newFile(folder = '') {
+		const p = cleanPath(prompt('New document (a name, or folder/name):', folder));
+		if (p) goto(editURL(set.slug, branch, p));
+	}
+	/** Rename or move: the new file and the old one's removal, committed together. */
+	async function moveFile(from: string) {
+		const to = cleanPath(prompt(`Rename or move ${from} to:`, from));
+		if (!to || to === from) return;
+		if (allPaths().includes(to)) return alert(`${to} exists already.`);
+		try {
+			if (from === path) await flush();
+			const d = await client.drafts();
+			const draft = await client.getDraft(from);
+			const f = await client.fileAt(from);
+			const content = from === path ? text : (draft?.content ?? f?.content ?? '');
+			await client.saveDraft(to, content, d.head, '', 0);
+			if (f) await client.saveDraft(from, null, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f.blob_sha, draft?.version ?? 0);
+			else if (draft) await client.discard(from);
+			await client.commit(`Move ${from} to ${to}`, f ? [from, to] : [to]);
+			clearBuffer(set.slug, branch, from);
+			goto(from === path ? editURL(set.slug, branch, to) : location.href, { invalidateAll: true });
+		} catch (e) {
+			message = `Moving ${from}: ${(e as Error).message}`;
+		}
+	}
+	async function deleteFile(p: string) {
+		if (!confirm(`Delete ${p}? It stays in the history.`)) return;
+		try {
+			if (p === path) clearTimeout(saveTimer);
+			const d = await client.drafts();
+			const draft = await client.getDraft(p);
+			const f = await client.fileAt(p);
+			if (f) {
+				await client.saveDraft(p, null, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f.blob_sha, draft?.version ?? 0);
+				await client.commit(`Delete ${p}`, [p]);
+			} else if (draft) await client.discard(p);
+			clearBuffer(set.slug, branch, p);
+			goto(p === path ? editURL(set.slug, branch) : location.href, { invalidateAll: true });
+		} catch (e) {
+			message = `Deleting ${p}: ${(e as Error).message}`;
+		}
 	}
 
 	async function pasteImages(files: File[], v: EditorView) {
@@ -375,7 +470,11 @@
 	}
 
 	function beforeUnload(e: BeforeUnloadEvent) {
-		if (text === saved || status === 'saved') return;
+		if (saveNow()) e.preventDefault();
+	}
+	/** Sends unsaved text now, without waiting (leaving the page or the document). */
+	function saveNow(): boolean {
+		if (text === saved || status === 'saved' || status === 'stale' || status === 'conflict') return false;
 		// Best effort: the local buffer has the text anyway.
 		const h: Record<string, string> = { 'content-type': 'application/json' };
 		if (version > 0) h['if-match'] = `"${version}"`;
@@ -385,7 +484,7 @@
 			headers: h,
 			body: JSON.stringify({ content: deleted ? null : text, base_commit: base.commit, base_blob_sha: base.blob })
 		});
-		e.preventDefault();
+		return true;
 	}
 
 	// Mod-s commits wherever the focus is on this page (CodeMirror's keymap only sees it
@@ -415,17 +514,28 @@
 						onPasteImages: pasteImages
 					}),
 					merge.of([]),
-					live.of(formatted ? livePreview() : [])
+					live.of(formatted ? livePreview() : []),
+					EditorView.domEventHandlers({ mousedown: linkClick })
 				]
 			})
 		});
 		rerender();
+		loadLibrary();
+		// A #heading in the URL (from a [[doc#heading]] link) scrolls there.
+		const want = decodeURIComponent(location.hash.slice(1));
+		if (want) {
+			const r = render(text, { path });
+			const h = r.headings.find((x) => x.slug === want);
+			if (h) setTimeout(() => toLine(h.line), 50);
+		}
 		if (status === 'unsaved') schedule(0);
 		if (untrack(() => props.draft?.status) === 'conflict') startMerge();
 		poll = setInterval(checkStatus, 30000);
 		return () => view.destroy();
 	});
 	onDestroy(() => {
+		// Opening another document: what isn't saved yet goes now.
+		saveNow();
 		clearInterval(poll);
 		clearTimeout(saveTimer);
 		clearTimeout(renderTimer);
@@ -433,7 +543,7 @@
 
 	const statusText = $derived(
 		{
-			saved: hasDraft ? 'Saved (draft, not committed yet)' : 'Saved',
+			saved: hasDraft ? 'Saved · not committed' : 'Saved',
 			unsaved: 'Unsaved…',
 			saving: 'Saving…',
 			offline: `Offline, ${queued} edit${queued === 1 ? '' : 's'} kept in this browser`,
@@ -449,34 +559,43 @@
 
 <div class="shell">
 	<div class="bar">
-		<a href="/s/{set.slug}">{set.title}</a>
+		<a class="set" href="/s/{set.slug}">{set.title}</a>
 		<span class="muted">/</span>
-		<span class="mono">{branch}</span>
-		<span class="muted">/</span>
-		<b class="mono">{path}</b>
+		<b>{titles[path] ?? path}</b>
+		{#if titles[path]}<span class="muted small mono">{path}</span>{/if}
+		{#if branch !== 'main'}<span class="badge pqa" title="Edits here go to this branch, not to the live documents">branch {branch}</span>{/if}
 		{#if deleted}<span class="badge changes_requested">deleted</span>{/if}
-		<span class="muted small mono" title="The draft builds on this blob">{base.blob ? 'base ' + short(base.blob) : 'new file'}</span>
-		<span class="small status {status}">{statusText}</span>
+		<span class="small status {status}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
 		<span class="spacer"></span>
 		{#if committedNote}<span class="ok small">{committedNote}</span>{/if}
 		<div class="seg" title="How the editor shows the text">
 			<button class:on={formatted} onclick={() => setFormatted(true)}>Formatted</button>
 			<button class:on={!formatted} onclick={() => setFormatted(false)}>Markdown</button>
 		</div>
-		<div class="seg" title="Mod-Shift-p: editor and preview side by side">
-			<button class:on={mode === 'source'} onclick={() => setMode('source')}>Editor</button>
-			<button class:on={mode === 'split'} onclick={() => setMode('split')}>Split</button>
-			<button class:on={mode === 'preview'} onclick={() => setMode('preview')}>Preview</button>
-		</div>
-		<button class="primary" onclick={() => (committing = true)} title="Mod-s: commit my drafts on this branch">Commit…</button>
-		{#if props.change}<a class="button" href="/s/{set.slug}/changes/{props.change.number}">Change #{props.change.number}</a>{/if}
+		<button class:on={mode === 'split'} onclick={() => setMode(mode === 'split' ? 'source' : 'split')} title="Mod-Shift-p: the rendered page beside the editor">Side by side</button>
+		{#if myDrafts.length || hasDraft}
+			<button class="primary" onclick={() => (committing = true)} title="Mod-s. Uncommitted edits are kept as drafts and committed by themselves after 10 quiet minutes.">
+				Commit {myDrafts.length || 1} file{(myDrafts.length || 1) === 1 ? '' : 's'}…</button>
+		{/if}
+		<details class="versions">
+			<summary class="button">Versions</summary>
+			<div class="menu small">
+				<a href="/s/{set.slug}/history?path={encodeURIComponent(path)}{branch !== 'main' ? '&ref=' + encodeURIComponent(branch) : ''}">History of this document</a>
+				<a href="/s/{set.slug}/history{branch !== 'main' ? '?ref=' + encodeURIComponent(branch) : ''}">History of the set</a>
+				<a href={viewURL(set.slug, path, branch)}>Read-only view (pick any version)</a>
+				{#if props.change}<a href="/s/{set.slug}/changes/{props.change.number}">Change #{props.change.number} (review)</a>{/if}
+				{#if branch !== 'main' && set.policy?.editing !== 'reviewed'}<a href={editURL(set.slug, 'main', path)}>The live documents (main)</a>{/if}
+				<a href="/s/{set.slug}/activity">Activity: branches, changes, stages</a>
+				{#if hasDraft}<button onclick={discard}>Discard my uncommitted edits</button>{/if}
+			</div>
+		</details>
 	</div>
 
 	{#if committing}
 		<form class="bar notice" onsubmit={(e) => (e.preventDefault(), commit())}>
-			<span class="small">Commit my drafts on {branch} ({myDrafts.length ? myDrafts.join(', ') : path}):</span>
+			<span class="small">Commit {myDrafts.length ? myDrafts.join(', ') : path}{branch !== 'main' ? ' to ' + branch : ''}:</span>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input bind:value={commitMsg} placeholder="Message (what changed)" style="flex:1" autofocus />
+			<input bind:value={commitMsg} placeholder="What changed (optional)" style="flex:1" autofocus />
 			<button class="primary">Commit</button>
 			<button type="button" onclick={() => (committing = false)}>Cancel</button>
 		</form>
@@ -485,38 +604,28 @@
 		<div class="bar notice warn small">{message} <button onclick={reloadDraft}>Load it</button> <button onclick={keepMine}>Keep mine</button></div>
 	{:else if status === 'conflict'}
 		<div class="bar notice warn small">
-			This file changed on {branch} since your draft started. The editor shows your text against the branch's
-			(red: only on the branch, green: only yours); keep or undo each change, then
+			This file changed since your edits started. The editor shows your text against the current one
+			(red: only in the current file, green: only yours); keep or undo each change, then
 			<button class="primary" onclick={finishMerge}>Done merging</button>
 		</div>
 	{:else if message}
 		<div class="bar notice small {status === 'error' ? 'bad' : ''}">{message}</div>
 	{/if}
 	{#if othersHere.length}
-		<div class="bar notice small">{othersHere.map((o) => o.username).join(', ')} {othersHere.length === 1 ? 'is' : 'are'} editing this file too (saved {ago(othersHere[0].updated_at)}).</div>
+		<div class="bar notice small">{othersHere.map((o) => o.username).join(', ')} {othersHere.length === 1 ? 'is' : 'are'} editing this document too (saved {ago(othersHere[0].updated_at)}).</div>
 	{/if}
 
-	<div class="body" class:source={mode === 'source'} class:preview={mode === 'preview'}>
-		<nav class="tree small">
-			{#each allPaths().sort() as p (p)}
-				<div>
-					<a href={editURL(set.slug, branch, p)} class:cur={p === path}>{p}</a>
-					{#if myDrafts.includes(p)}<span title="Your draft" class="warn">●</span>{/if}
-					{#if others.some((o) => o.paths.includes(p))}<span title="Someone else is editing" class="muted">◆</span>{/if}
-				</div>
-			{/each}
-			<div class="tree-actions">
-				<button onclick={newFile}>New file</button>
-				{#if hasDraft}<button onclick={discard}>Discard my draft</button>{/if}
-				{#if props.file || hasDraft}<button class="danger" onclick={toggleDelete}>{deleted ? 'Restore file' : 'Delete file'}</button>{/if}
-				<a href={viewURL(set.slug, path, branch)}>Read view</a>
+	<div class="body" class:split={mode === 'split'}>
+		<Tree set={set.slug} {branch} paths={allPaths()} current={path} mine={myDrafts} {others} {titles}
+			onNew={newFile} onMove={moveFile} onDelete={deleteFile} />
+		<div class="editor" class:formatted bind:this={host}></div>
+		{#if mode === 'split'}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="preview-pane" bind:this={pane} onscroll={previewScrolled} onclick={previewClick}>
+				<Doc {html} bind:el={docEl} />
 			</div>
-		</nav>
-		<div class="editor" bind:this={host}></div>
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="preview-pane" bind:this={pane} onscroll={previewScrolled} onclick={previewClick}>
-			<Doc {html} bind:el={docEl} />
-		</div>
+		{/if}
+		<Context set={set.slug} {branch} {headings} {links} {backlinks} {titles} onHeading={toLine} />
 	</div>
 </div>
 
@@ -536,13 +645,22 @@
 	/* minmax(0, 1fr): a wide table or diagram scrolls inside its pane instead of widening
 	   it. One-pane layouts have two columns: the hidden pane takes no grid cell, so a
 	   0-width column for it would catch the visible one. */
-	.body { flex: 1; display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
-	.body.source, .body.preview { grid-template-columns: 220px minmax(0, 1fr); }
-	.body.source .preview-pane, .body.preview .editor { display: none; }
-	.tree { border-right: 1px solid var(--line); padding: 0.6rem; overflow: auto; background: var(--bg2); }
-	.tree a.cur { font-weight: 600; }
-	.tree-actions { display: grid; gap: 0.4rem; margin-top: 1rem; justify-items: start; }
-	.editor { min-height: 0; min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
+	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 250px; min-height: 0; }
+	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 250px; }
+	@media (max-width: 1100px) { .body { grid-template-columns: 200px minmax(0, 1fr); } .body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); } .body :global(.context) { display: none; } }
+	.editor { min-height: 0; min-width: 0; overflow: hidden; }
+	.editor :global(.cm-content) { max-width: 820px; margin: 0 auto; padding: 1.2rem 1.6rem 40vh; }
+	.body.split .editor { border-right: 1px solid var(--line); }
+	/* Formatted reads as a page: no line numbers (lint marks still show in Markdown). */
+	.editor.formatted :global(.cm-lineNumbers), .editor.formatted :global(.cm-foldGutter) { display: none; }
+	.editor.formatted :global(.cm-gutters) { background: none; border: 0; }
+	.bar a.set { font-weight: 600; }
+	.bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+	.versions { position: relative; }
+	.versions summary { list-style: none; cursor: pointer; }
+	.versions .menu { position: absolute; right: 0; top: 110%; z-index: 10; display: grid; min-width: 260px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); padding: 0.3rem 0; }
+	.versions .menu a, .versions .menu button { padding: 0.4rem 0.9rem; text-align: left; border: 0; border-radius: 0; background: none; }
+	.versions .menu a:hover, .versions .menu button:hover { background: var(--bg2); }
 	.editor :global(.cm-editor) { height: 100%; }
 	.preview-pane { overflow: auto; padding: 1rem 1.4rem 40vh; min-height: 0; min-width: 0; }
 </style>

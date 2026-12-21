@@ -84,6 +84,13 @@ export function makeClient(set: string, branch: string) {
 				throw e;
 			}
 		},
+		/** The set's documents on main, from the library index: titles and kinds. */
+		async library() {
+			return (await call<{ docs: { path: string; title: string; kind: string; status: string }[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
+		},
+		async backlinks(path: string) {
+			return (await call<{ backlinks: any[] }>('GET', `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).body.backlinks;
+		},
 		async upload(file: Blob, alt: string) {
 			return (await call<{ url: string; markdown: string }>('POST', `/assets?alt=${encodeURIComponent(alt)}`, file, { 'content-type': file.type || 'application/octet-stream' })).body;
 		}

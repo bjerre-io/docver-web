@@ -24,7 +24,8 @@ export const load: PageServerLoad = async (event) => {
 	if (!path) {
 		const first =
 			drafts.mine[0]?.path ?? paths.find((p) => p.endsWith('.md') && !/^readme\.md$/i.test(p)) ?? paths.find((p) => p.endsWith('.md'));
-		throw redirect(303, first ? editURL(set, branch, first) : `/s/${set}`);
+		// An empty set opens a new overview.
+		throw redirect(303, editURL(set, branch, first ?? (info.kind === 'fix' ? 'problem.md' : 'overview.md')));
 	}
 	let file: any = null;
 	try {

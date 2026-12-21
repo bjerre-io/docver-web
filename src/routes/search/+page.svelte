@@ -5,10 +5,10 @@
 	let { data } = $props();
 </script>
 
-<svelte:head><title>Library · Design docs</title></svelte:head>
+<svelte:head><title>Search · Design docs</title></svelte:head>
 
 <main class="page">
-	<form class="row" method="GET" action="/">
+	<form class="row" method="GET" action="/search">
 		<input name="q" value={data.q.q} placeholder="Search documents: titles, summaries, paths" style="flex:1" autofocus />
 		<select name="kind" value={data.q.kind}>
 			<option value="">Any kind</option>
