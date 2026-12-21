@@ -349,3 +349,40 @@ test('spaces: sections in the sidebar, templates, organizing an older layout', a
 	await expect(page).toHaveURL(/\/edit\/changes\/add-search\.md$/);
 	await expect(page.locator('.cm-content')).toContainText('Spec updates');
 });
+
+test('drag to organize: reorder within a space, move to another', async ({ page }) => {
+	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
+	await api(dev.dan, 'POST', '/sets/library/commits', {
+		branch: 'main',
+		base_commit: tree.body.commit,
+		message: 'Two to drag',
+		changes: [
+			{ op: 'put', path: 'spec/aa-alpha.md', content: '# Alpha\n\nSee [[aa-beta]].\n' },
+			{ op: 'put', path: 'spec/aa-beta.md', content: '# Beta\n' }
+		]
+	});
+	await page.goto('/s/library/edit/spec/aa-alpha.md');
+	const nav = page.locator('nav.tree');
+	const row = (t: string) => nav.locator('.row.file', { hasText: t });
+	const titles = async () => (await nav.locator('section').first().locator('.row.file a').allTextContents()).map((s) => s.trim());
+
+	// Beta onto the top half of Alpha: before it.
+	await expect(row('Beta')).toBeVisible();
+	const box = (await row('Alpha').boundingBox())!;
+	await row('Beta').dragTo(row('Alpha'), { targetPosition: { x: 20, y: 3 } });
+	await expect.poll(titles).toEqual(expect.arrayContaining(['Beta', 'Alpha']));
+	await expect.poll(async () => { const t = await titles(); return t.indexOf('Beta') < t.indexOf('Alpha'); }).toBe(true);
+	await expect
+		.poll(async () => (await api(dev.dan, 'GET', '/sets/library/files/docver.yaml?ref=main')).body?.content ?? '', { timeout: 15_000 })
+		.toMatch(/spec: \[.*aa-beta\.md, aa-alpha\.md/);
+	// The order file isn't a document in the sidebar.
+	await expect(nav.locator('a[title="docver.yaml"]')).toHaveCount(0);
+	expect(box.height).toBeGreaterThan(0);
+
+	// Beta onto the Research header: moved there, and links to it still work.
+	await row('Beta').dragTo(nav.locator('.head', { hasText: 'Research' }));
+	await expect(nav.locator('a[title="research/aa-beta.md"]')).toBeVisible({ timeout: 15_000 });
+	expect((await api(dev.dan, 'GET', '/sets/library/files/research/aa-beta.md?ref=main')).status).toBe(200);
+	expect((await api(dev.dan, 'GET', '/sets/library/files/spec/aa-beta.md?ref=main')).status).toBe(404);
+	await expect(page.locator('aside.side .context')).toContainText('Beta'); // Alpha still links to it
+});

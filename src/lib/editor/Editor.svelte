@@ -16,6 +16,7 @@
 	import type { Commit } from './client.js';
 	import { render, resolveWiki } from '../render/index.js';
 	import { templateFor } from '../library.js';
+	import { ORDER_FILE, readOrder, writeOrder, drop, dirOf, nameOf, type Order } from '../order.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
@@ -121,7 +122,15 @@
 	// Titles and kinds from the library index (main), and what links here.
 	let titles: Record<string, string> = $state({});
 	let backlinks: any[] | null = $state(null);
+	// The sidebar order, from docver.yaml on this branch.
+	let orderDoc: Record<string, any> = {};
+	let order: Order = $state({});
+	async function loadOrder() {
+		const f = await client.fileAt(ORDER_FILE).catch(() => null);
+		({ doc: orderDoc, order } = readOrder(f?.content));
+	}
 	async function loadLibrary() {
+		loadOrder();
 		try {
 			const docs = await client.library();
 			titles = Object.fromEntries(docs.map((d) => [d.path, d.title]));
@@ -460,24 +469,62 @@
 			message = `Organizing: ${(e as Error).message}`;
 		}
 	}
-	/** Rename or move: the new file and the old one's removal, committed together. */
+	/** Commits files as one commit: content, or null to delete. Others' drafts stay. */
+	async function commitFiles(ops: { path: string; content: string | null }[], msg: string) {
+		const d = await client.drafts();
+		const paths: string[] = [];
+		for (const op of ops) {
+			const draft = await client.getDraft(op.path);
+			const f = await client.fileAt(op.path);
+			if (op.content === null && !f) {
+				if (draft) await client.discard(op.path);
+				continue;
+			}
+			await client.saveDraft(op.path, op.content, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f?.blob_sha ?? '', draft?.version ?? 0);
+			paths.push(op.path);
+		}
+		if (paths.length) await client.commit(msg, paths);
+	}
+	/** Moves a document (with the new sidebar order, if given) in one commit. */
+	async function moveTo(from: string, to: string, orderYAML?: string) {
+		if (from === path) await flush();
+		const draft = await client.getDraft(from);
+		const f = await client.fileAt(from);
+		const content = from === path ? text : (draft?.content ?? f?.content ?? '');
+		await commitFiles(
+			[{ path: to, content }, { path: from, content: null }, ...(orderYAML ? [{ path: ORDER_FILE, content: orderYAML }] : [])],
+			`Move ${from} to ${to}`
+		);
+		clearBuffer(set.slug, branch, from);
+		await goto(from === path ? editURL(set.slug, branch, to) : location.href, { invalidateAll: true });
+		if (from !== path) loadLibrary(); // same document open: refresh titles and order
+	}
+	/** Rename or move by name (the ⋯ menu). */
 	async function moveFile(from: string) {
 		const to = cleanPath(prompt(`Rename or move ${from} to:`, from));
 		if (!to || to === from) return;
 		if (allPaths().includes(to)) return alert(`${to} exists already.`);
+		const old = order[dirOf(from)];
+		const next = old?.includes(nameOf(from)) ? { ...order, [dirOf(from)]: old.filter((n) => n !== nameOf(from)) } : null;
 		try {
-			if (from === path) await flush();
-			const d = await client.drafts();
-			const draft = await client.getDraft(from);
-			const f = await client.fileAt(from);
-			const content = from === path ? text : (draft?.content ?? f?.content ?? '');
-			await client.saveDraft(to, content, d.head, '', 0);
-			if (f) await client.saveDraft(from, null, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f.blob_sha, draft?.version ?? 0);
-			else if (draft) await client.discard(from);
-			await client.commit(`Move ${from} to ${to}`, f ? [from, to] : [to]);
-			clearBuffer(set.slug, branch, from);
-			goto(from === path ? editURL(set.slug, branch, to) : location.href, { invalidateAll: true });
+			await moveTo(from, to, next ? writeOrder(orderDoc, next) : undefined);
+			if (next) order = next;
 		} catch (e) {
+			message = `Moving ${from}: ${(e as Error).message}`;
+		}
+	}
+	/** A document dragged in the sidebar: reorder within its folder, or move it. */
+	async function dropDoc(from: string, dir: string, before: string | null, shown: string[]) {
+		const r = drop(order, from, dir, before, shown);
+		if (r.to !== from && allPaths().includes(r.to)) return alert(`${r.to} exists already.`);
+		const yaml = writeOrder(orderDoc, r.order);
+		const prev = order;
+		order = r.order; // shown at once; put back if the commit fails
+		try {
+			if (r.to === from) await commitFiles([{ path: ORDER_FILE, content: yaml }], `Reorder ${dir === '/' ? 'the top level' : dir}`);
+			else await moveTo(from, r.to, yaml);
+		} catch (e) {
+			order = prev;
 			message = `Moving ${from}: ${(e as Error).message}`;
 		}
 	}
@@ -700,7 +747,7 @@
 	{/if}
 
 	<div class="body" class:split={mode === 'split'}>
-		<Tree set={set.slug} {branch} paths={allPaths()} current={path} mine={myDrafts} {others} {titles}
+		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {order} onDrop={dropDoc}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>

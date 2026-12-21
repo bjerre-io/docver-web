@@ -3,6 +3,7 @@
 	// happens here: new document (in a folder), rename or move, delete.
 	import { editURL } from '../format.js';
 	import { spaces } from '../library.js';
+	import { sortFiles, type Order } from '../order.js';
 	interface Props {
 		set: string;
 		branch: string;
@@ -16,8 +17,47 @@
 		onDelete: (path: string) => void;
 		canOrganize: boolean;
 		onOrganize: () => void;
+		/** The sidebar order (docver.yaml), and dropping a dragged document into a folder. */
+		order: Order;
+		onDrop: (from: string, dir: string, before: string | null, shown: string[]) => void;
 	}
-	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize }: Props = $props();
+	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop }: Props = $props();
+
+	// Dragging: a document onto another (before or after it), a folder or a section.
+	let dragging: string | null = $state(null);
+	let over: { path: string; after: boolean } | { dir: string } | null = $state(null);
+	const filesOf = (dir: string) => sortFiles(paths.filter((p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '/') === dir), order, label);
+	function overFile(e: DragEvent, p: string) {
+		if (!dragging) return;
+		e.preventDefault();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		over = { path: p, after: e.clientY > r.top + r.height / 2 };
+	}
+	function overDir(e: DragEvent, dir: string) {
+		if (!dragging) return;
+		e.preventDefault();
+		over = { dir };
+	}
+	function dropOnFile(e: DragEvent, p: string) {
+		e.preventDefault();
+		const from = dragging;
+		const after = over && 'path' in over && over.after;
+		dragging = over = null;
+		if (!from || from === p) return;
+		const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '/';
+		const shown = filesOf(dir);
+		const before = after ? (shown.filter((x) => x !== from)[shown.filter((x) => x !== from).indexOf(p) + 1] ?? null) : p;
+		onDrop(from, dir, before, shown);
+	}
+	function dropOnDir(e: DragEvent, dir: string) {
+		e.preventDefault();
+		e.stopPropagation();
+		const from = dragging;
+		dragging = over = null;
+		if (from) onDrop(from, dir, null, filesOf(dir));
+	}
+	const isOver = (p: string, after: boolean) => !!over && 'path' in over && over.path === p && over.after === after;
+	const isOverDir = (d: string) => !!over && 'dir' in over && over.dir === d;
 
 	type Node = { name: string; path: string; folders: Node[]; files: string[] };
 	const tree = $derived.by(() => {
@@ -42,17 +82,19 @@
 	// Folders start open; closing one is remembered for the session.
 	let closed: Record<string, boolean> = $state({});
 	const label = (p: string) => titles[p] ?? (p.split('/').pop() ?? p).replace(/\.md$/, '');
-	// README first, then by label.
-	const order = (files: string[]) =>
-		[...files].sort((a, b) => Number(/readme\.md$/i.test(b)) - Number(/readme\.md$/i.test(a)) || label(a).localeCompare(label(b)));
+	const sorted = (files: string[]) => sortFiles(files, order, label);
 	let menu: string | null = $state(null);
 </script>
 
 <svelte:window onclick={() => (menu = null)} />
 
 {#snippet folder(n: Node, depth: number)}
-	{#each order(n.files) as p (p)}
-		<div class="row file" class:cur={p === current} style="padding-left:{depth * 0.8 + 0.9}rem">
+	{#each sorted(n.files) as p (p)}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="row file" class:cur={p === current} class:dragging={dragging === p} class:drop-before={isOver(p, false)} class:drop-after={isOver(p, true)}
+			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true"
+			ondragstart={(e) => { dragging = p; e.dataTransfer?.setData('text/plain', p); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
+			ondragend={() => (dragging = over = null)} ondragover={(e) => overFile(e, p)} ondrop={(e) => dropOnFile(e, p)}>
 			<a href={editURL(set, branch, p)} title={p}>{label(p)}</a>
 			{#if mine.includes(p)}<span title="Your edits, not committed yet" class="dot warn">●</span>{/if}
 			{#if others.some((o) => o.paths.includes(p))}<span title="Someone else is editing" class="dot muted">◆</span>{/if}
@@ -66,7 +108,9 @@
 		</div>
 	{/each}
 	{#each n.folders as f (f.path)}
-		<div class="row folder" style="padding-left:{depth * 0.8}rem">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="row folder" class:drop-into={isOverDir(f.path)} style="padding-left:{depth * 0.8}rem"
+			ondragover={(e) => overDir(e, f.path)} ondrop={(e) => dropOnDir(e, f.path)}>
 			<button class="twisty" onclick={() => (closed[f.path] = !closed[f.path])} aria-expanded={!closed[f.path]}>{closed[f.path] ? '▸' : '▾'} {f.name}</button>
 			<button class="add" title="New document in {f.name}/" onclick={() => onNew(f.path + '/')}>+</button>
 		</div>
@@ -83,16 +127,18 @@
 	{/if}
 	{#each spaceNodes as sp (sp.dir)}
 		<section>
-			<div class="head" title={sp.hint}>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="head" class:drop-into={isOverDir(sp.dir)} title={sp.hint} ondragover={(e) => overDir(e, sp.dir)} ondrop={(e) => dropOnDir(e, sp.dir)}>
 				<span class="space">{sp.label}</span>
 				<button class="add-doc" title="New document in {sp.label}" onclick={() => onNew(sp.dir + '/')}>+</button>
 			</div>
 			{#if sp.node}{@render folder(sp.node, 0)}{:else}<div class="empty muted">{sp.hint}</div>{/if}
 		</section>
 	{/each}
-	{#if other.files.length || other.folders.length}
+	{#if other.files.length || other.folders.length || dragging}
 		<section>
-			<div class="head"><span class="space">Other</span>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="head" class:drop-into={isOverDir('/')} ondragover={(e) => overDir(e, '/')} ondrop={(e) => dropOnDir(e, '/')}><span class="space">Other</span>
 				<button class="add-doc" title="New document" onclick={() => onNew('')}>+</button></div>
 			{@render folder(other, 0)}
 		</section>
@@ -118,6 +164,11 @@
 	button.add, button.more { border: 0; background: none; padding: 0 0.35rem; visibility: hidden; color: var(--muted); }
 	.row:hover button.add, .row:hover button.more, .row.cur button.more { visibility: visible; }
 	.dot { font-size: 0.7rem; }
+	.row.file { cursor: grab; }
+	.row.dragging { opacity: 0.4; }
+	.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+	.row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+	.drop-into { background: color-mix(in srgb, var(--accent) 15%, transparent); outline: 1px dashed var(--accent); }
 	.menu { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
 	.menu button { border: 0; border-radius: 0; text-align: left; padding: 0.4rem 0.8rem; background: none; }
 	.menu button:hover { background: var(--bg2); }
