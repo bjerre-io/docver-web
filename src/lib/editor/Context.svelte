@@ -2,16 +2,26 @@
 	// Beside the document: its outline, what it links to, and what links to it.
 	import { editURL } from '../format.js';
 	import { linkedAs } from '../library.js';
+	import { docRef } from '../ref.js';
 	interface Props {
 		set: string;
 		branch: string;
-		headings: { level: number; text: string; line: number }[];
+		path: string;
+		headings: { level: number; text: string; slug: string; line: number }[];
 		links: { path: string; label: string }[];
 		backlinks: any[] | null;
 		titles: Record<string, string>;
 		onHeading: (line: number) => void;
 	}
-	let { set, branch, headings, links, backlinks, titles, onHeading }: Props = $props();
+	let { set, branch, path, headings, links, backlinks, titles, onHeading }: Props = $props();
+	let copied = $state('');
+	// A reference for a bead's spec_id: follows main (pinned to the branch elsewhere).
+	async function copyRef(slug?: string) {
+		const r = docRef(set, path, branch, slug);
+		await navigator.clipboard.writeText(r).catch(() => {});
+		copied = slug ?? '(doc)';
+		setTimeout(() => (copied = ''), 1500);
+	}
 	const top = $derived(Math.min(...headings.map((h) => h.level), 6));
 	const groups = $derived.by(() => {
 		const g = new Map<string, any[]>();
@@ -23,9 +33,12 @@
 
 <div class="context small">
 	<section>
-		<h3>Outline</h3>
+		<h3>Outline <button class="ref" title="Copy as reference: {docRef(set, path, branch)}" onclick={() => copyRef()}>{copied === '(doc)' ? 'copied' : 'ref'}</button></h3>
 		{#each headings as h (h.line)}
-			<button class="h" style="padding-left:{(h.level - top) * 0.8 + 0.3}rem" onclick={() => onHeading(h.line)}>{h.text}</button>
+			<div class="hrow">
+				<button class="h" style="padding-left:{(h.level - top) * 0.8 + 0.3}rem" onclick={() => onHeading(h.line)}>{h.text}</button>
+				<button class="ref" title="Copy as reference: {docRef(set, path, branch, h.slug)}" onclick={() => copyRef(h.slug)}>{copied === h.slug ? 'copied' : 'ref'}</button>
+			</div>
 		{:else}
 			<p class="muted">No headings.</p>
 		{/each}
@@ -61,4 +74,9 @@
 	a, button.h { display: block; padding: 0.15rem 0.3rem; border-radius: var(--radius); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	button.h { border: 0; background: none; width: 100%; text-align: left; color: var(--fg); }
 	a:hover, button.h:hover { background: var(--line); }
+	.hrow { display: flex; align-items: center; }
+	.hrow button.h { flex: 1; min-width: 0; }
+	button.ref { border: 0; background: none; color: var(--muted); font-size: 0.7rem; padding: 0 0.3rem; cursor: pointer; visibility: hidden; text-transform: none; letter-spacing: 0; }
+	.hrow:hover button.ref, h3:hover button.ref, button.ref:focus-visible { visibility: visible; }
+	button.ref:hover { color: var(--fg); }
 </style>

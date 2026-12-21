@@ -488,3 +488,23 @@ test('comments in the editor; a share link lets a guest comment; revoking ends i
 	await guest.reload();
 	await expect(guest.locator('body')).toContainText("This link doesn't work");
 });
+
+test('copy as reference: a heading in the outline, the document in the read view', async ({ page }) => {
+	await page.goto('/s/library/edit/spec/design.md');
+	const ctx = page.locator('aside.side .context');
+	const row = ctx.locator('.hrow', { hasText: 'Checkout' });
+	await row.hover();
+	await row.getByRole('button', { name: 'ref' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docver:library/spec/design.md#checkout');
+	await expect(row).toContainText('copied');
+
+	// The server resolves what the editor copied.
+	const r = await api(dev.dan, 'GET', '/resolve?ref=' + encodeURIComponent('docver:library/spec/design.md#checkout'));
+	expect(r.status).toBe(200);
+	expect(r.body.heading).toBe('Checkout');
+
+	// The read view pins a tag and takes the #heading from the address.
+	await page.goto('/s/demo/view/spec/design.md?ref=accepted/1#decisions');
+	await page.getByRole('button', { name: 'Copy reference' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docver:demo/spec/design.md@accepted/1#decisions');
+});

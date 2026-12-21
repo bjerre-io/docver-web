@@ -105,7 +105,7 @@
 
 	// Preview, outline and links, debounced.
 	let html = $state('');
-	let headings: { level: number; text: string; line: number }[] = $state([]);
+	let headings: { level: number; text: string; slug: string; line: number }[] = $state([]);
 	let renderTimer: ReturnType<typeof setTimeout>;
 	const allPaths = () => Array.from(new Set([...props.paths, ...myDrafts, path]));
 	function rerender() {
@@ -885,7 +885,7 @@
 				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
 			</div>
 			{#if tab === 'doc'}
-				<Context set={set.slug} {branch} {headings} {links} {backlinks} {titles} onHeading={toLine} />
+				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} onHeading={toLine} />
 			{:else if tab === 'pending'}
 				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
 					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />

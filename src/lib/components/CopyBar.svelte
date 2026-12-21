@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { splitFrontmatter } from '#lib/render/index.js';
+	import { docRef } from '#lib/ref.js';
 
 	const markdownOf = (src: string, fm: boolean) => (fm ? src : splitFrontmatter(src).body.replace(/^\n+/, ''));
 
-	let { source, el, permalink }: { source: string; el?: HTMLElement; permalink: string } = $props();
+	let { source, el, permalink, set, path, rev }: { source: string; el?: HTMLElement; permalink: string; set: string; path: string; rev: string } = $props();
 	let msg = $state('');
 	let frontmatter = $state(false);
 
@@ -45,6 +46,12 @@
 			flash('Copy failed: ' + (e as Error).message);
 		}
 	}
+	// docver:<set>/<path>[@<rev>][#<section>], the section from the URL's #heading.
+	async function copyRef() {
+		const r = docRef(set, path, rev, decodeURIComponent(location.hash.slice(1)) || null);
+		await navigator.clipboard.writeText(r);
+		flash('Copied ' + r);
+	}
 	async function copyLink() {
 		await navigator.clipboard.writeText(new URL(permalink, location.href).toString());
 		flash('Copied the permalink');
@@ -56,5 +63,6 @@
 	<label class="row" style="display:inline-flex;gap:0.2rem"><input type="checkbox" bind:checked={frontmatter} /> with frontmatter</label>
 	<button onclick={copyRich} title="Rich text for email and documents">Copy formatted</button>
 	<button onclick={copyLink} title="This document at this commit">Copy link</button>
+	<button onclick={copyRef} title="A docver: reference, e.g. for a bead's spec_id (the #heading in the address included)">Copy reference</button>
 	<span class="muted">{msg}</span>
 </div>

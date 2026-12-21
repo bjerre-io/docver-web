@@ -58,7 +58,7 @@
 					{#if data.kind}<span class="badge kind-{data.kind}">{kindLabel(data.kind)}</span>{/if}
 					<span class="badge {data.status}">{data.status}</span>
 				</div>
-				<CopyBar source={data.file.content} {el} {permalink} />
+				<CopyBar source={data.file.content} {el} {permalink} {set} path={data.path} rev={data.ref} />
 				{#if data.problems.length}
 					<details class="notice small" style="margin:0.6rem 0"><summary>{data.problems.length} lint problem{data.problems.length === 1 ? '' : 's'}</summary>
 						<ul>{#each data.problems as p}<li class={p.severity === 'error' ? 'bad' : 'warn'}>line {p.line + 1}: {p.message}</li>{/each}</ul>

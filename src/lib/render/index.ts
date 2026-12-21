@@ -236,10 +236,14 @@ export function render(src: string, opts: RenderOptions = {}): Rendered {
 		const line = (t.map?.[0] ?? 0) + bodyLine;
 		if (t.type === 'heading_open') {
 			const text = tokens[i + 1]?.content ?? '';
-			const slug = slugify(text);
+			// The anchor id markdown-it-anchor gave it (a repeat gets -1, -2): what links,
+			// references (docver:<set>/<path>#<slug>) and docver's server address it by.
+			const id = t.attrGet('id');
+			const slug = id != null ? String(id) : slugify(text);
 			headings.push({ level: Number(t.tag.slice(1)), text, slug, line });
-			if (seen.has(slug)) problems.push({ line, message: `duplicate heading "${text}" (also on line ${seen.get(slug)! + 1})`, severity: 'warning' });
-			else seen.set(slug, line);
+			const base = slugify(text);
+			if (seen.has(base)) problems.push({ line, message: `duplicate heading "${text}" (also on line ${seen.get(base)! + 1})`, severity: 'warning' });
+			else seen.set(base, line);
 		}
 		if (t.type === 'inline' && opts.paths) {
 			for (const c of t.children ?? []) {
