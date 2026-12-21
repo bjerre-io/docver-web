@@ -244,7 +244,7 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 	await expect(page).toHaveURL(/\/s\/library\/edit\/design\.md$/);
 
 	// Beside it: outline, and who links here.
-	const ctx = page.locator('aside.context');
+	const ctx = page.locator('aside.side .context');
 	await expect(ctx.getByRole('button', { name: 'Checkout' })).toBeVisible();
 	await expect(ctx).toContainText('Verified by');
 	await expect(ctx).toContainText('Cited by');
@@ -265,4 +265,53 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 	const moved = await api(dev.dan, 'GET', '/sets/library/files/research/old-providers.md?ref=main');
 	expect(moved.status).toBe(200);
 	expect((await api(dev.dan, 'GET', '/sets/library/files/research/providers.md?ref=main')).status).toBe(404);
+});
+
+test('versions: uncommitted edits, commit from the panel, open, compare and restore', async ({ page }) => {
+	await page.goto('/s/library/edit/requirements.md');
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	await expect(page.locator('button.pill')).toHaveText(/Live · all committed/);
+
+	// An edit shows as uncommitted, and its changes can be marked in the editor.
+	await typeAtEnd(page, '\n\nFirst requirement.\n');
+	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
+	await expect(page.locator('button.pill')).toHaveText(/1 uncommitted/);
+	await page.locator('button.pill').click();
+	const side = page.locator('aside.side');
+	await side.getByRole('button', { name: 'Changes' }).click();
+	await expect(page.getByText('Showing what changed since the committed version')).toBeVisible();
+	await expect(page.locator('.cm-changedLine').first()).toBeVisible();
+
+	// Commit from the panel.
+	await side.getByPlaceholder('What changed (optional)').fill('First requirement');
+	await side.getByRole('button', { name: 'Commit 1 file' }).click();
+	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
+	await expect(page.locator('button.pill')).toHaveText(/all committed/);
+	await expect(page.getByText('Showing what changed since')).toBeHidden();
+
+	// History: the commit is there; the one before shows without it.
+	await side.getByRole('tab', { name: 'History' }).click();
+	await expect(side.locator('.c').first()).toContainText('First requirement');
+	await side.locator('.c').nth(1).locator('button').click();
+	await expect(page.getByText('An earlier version')).toBeVisible();
+	await expect(page.locator('.version .doc')).not.toContainText('First requirement.');
+
+	// Compare: the editor marks what changed since that version.
+	await page.getByRole('button', { name: 'Compare with current' }).click();
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	await expect(page.getByText(/Showing what changed since [0-9a-f]{7}/)).toBeVisible();
+	await page.getByRole('button', { name: 'Done', exact: true }).click();
+
+	// Restore it: a normal edit, then committed.
+	await side.locator('.c').nth(1).locator('button').click();
+	await page.getByRole('button', { name: 'Restore this version' }).click();
+	await expect(page.locator('.cm-content')).not.toContainText('First requirement.');
+	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
+	await page.keyboard.press('Control+s');
+	await page.getByPlaceholder('What changed (optional)').first().fill('Back to the template');
+	await page.keyboard.press('Enter');
+	await expect(page.locator('button.pill')).toHaveText(/all committed/, { timeout: 30_000 });
+	await expect
+		.poll(async () => (await api(dev.dan, 'GET', '/sets/library/files/requirements.md?ref=main')).body.content, { timeout: 15_000 })
+		.not.toContain('First requirement.');
 });

@@ -21,7 +21,7 @@
 	const docURL = (s: string, p: string) => (s === set ? editURL(set, branch, p) : editURL(s, 'main', p));
 </script>
 
-<aside class="context small" aria-label="About this document">
+<div class="context small">
 	<section>
 		<h3>Outline</h3>
 		{#each headings as h (h.line)}
@@ -51,10 +51,10 @@
 			{/each}
 		</section>
 	{/if}
-</aside>
+</div>
 
 <style>
-	.context { overflow: auto; padding: 0.6rem 0.8rem; border-left: 1px solid var(--line); background: var(--bg2); }
+	.context { padding: 0 0.1rem; }
 	section { margin-bottom: 1.2rem; }
 	h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 0.3rem; }
 	.sub { margin-top: 0.3rem; }

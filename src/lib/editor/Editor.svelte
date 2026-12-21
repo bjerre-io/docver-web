@@ -11,6 +11,9 @@
 	import Doc from '../components/Doc.svelte';
 	import Tree from './Tree.svelte';
 	import Context from './Context.svelte';
+	import Pending from './Pending.svelte';
+	import History from './History.svelte';
+	import type { Commit } from './client.js';
 	import { render, resolveWiki } from '../render/index.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
@@ -321,6 +324,10 @@
 	}
 
 	async function commit() {
+		await commitPaths(null, commitMsg.trim());
+	}
+	/** Commits my drafts on this branch: all of them, or the paths picked. */
+	async function commitPaths(paths: string[] | null, msg: string) {
 		if (status === 'conflict') {
 			message = 'Merge first: the file changed on the branch.';
 			return;
@@ -328,13 +335,18 @@
 		committing = false;
 		await flush();
 		if (status !== 'saved') return;
+		const which = paths ?? myDrafts;
 		try {
-			const r = await client.commit(commitMsg.trim() || `Edit ${myDrafts.join(', ') || path}`);
+			const r = await client.commit(msg || `Edit ${which.join(', ') || path}`, paths ?? undefined);
 			commitMsg = '';
 			committedNote = `Committed ${short(r.commit)}: ${r.committed.join(', ') || 'nothing new'}`;
 			setTimeout(() => (committedNote = ''), 6000);
-			await draftGone(); // my draft is in git now; continue from the branch
-			myDrafts = [];
+			if (which.includes(path) || !paths) {
+				stopDiff();
+				await draftGone(); // my draft is in git now; continue from the branch
+			}
+			myDrafts = myDrafts.filter((p) => !which.includes(p));
+			historyTick++;
 			checkStatus();
 		} catch (e) {
 			if (e instanceof HttpError && e.problem.conflict === 'file-changed') {
@@ -342,6 +354,57 @@
 				else message = e.message;
 			} else message = (e as Error).message;
 		}
+	}
+
+	// The right panel, and comparing or restoring versions.
+	let tab: 'doc' | 'pending' | 'history' = $state('doc');
+	let historyTick = $state(0);
+	let diffing: string | null = $state(null); // what the editor's text is compared with
+	let viewing: (Commit & { content: string; html: string; latest: boolean }) | null = $state(null);
+	function diffWith(label: string, original: string) {
+		if (status === 'conflict') return;
+		view.dispatch({ effects: merge.reconfigure(unifiedMergeView({ original, mergeControls: true, highlightChanges: true })) });
+		diffing = label;
+	}
+	function stopDiff() {
+		if (!diffing || status === 'conflict') return;
+		view.dispatch({ effects: merge.reconfigure([]) });
+		diffing = null;
+	}
+	/** My uncommitted edits against the committed file, in the editor. */
+	async function showChanges() {
+		if (diffing) return stopDiff();
+		const f = await client.fileAt(path);
+		diffWith('the committed version', f?.content ?? '');
+	}
+	async function openVersion(c: Commit, latest: boolean) {
+		const f = await client.fileAt(path, c.commit);
+		if (!f) {
+			message = `${path} isn't in ${short(c.commit)}.`;
+			return;
+		}
+		viewing = { ...c, latest, content: f.content, html: render(f.content, { paths: allPaths(), path, link: (p, h) => editURL(set.slug, branch, p) + (h ? '#' + h : '') }).html };
+	}
+	function compareVersion() {
+		if (!viewing) return;
+		diffWith(`${short(viewing.commit)} (${ago(viewing.at)})`, viewing.content);
+		viewing = null;
+	}
+	function restoreVersion() {
+		if (!viewing) return;
+		const v = viewing;
+		viewing = null;
+		stopDiff();
+		setText(v.content); // a normal edit: saved as a draft, committed like any other
+		message = `Restored the version of ${ago(v.at)} (${short(v.commit)}). Commit to keep it.`;
+	}
+	async function discardFile(p: string) {
+		if (p === path) return discard();
+		if (!confirm(`Discard your uncommitted edits to ${p}?`)) return;
+		await client.discard(p);
+		clearBuffer(set.slug, branch, p);
+		myDrafts = myDrafts.filter((x) => x !== p);
+		checkStatus();
 	}
 
 	async function discard() {
@@ -353,6 +416,7 @@
 			if (!(e instanceof HttpError && e.status === 404)) throw e;
 		}
 		clearBuffer(set.slug, branch, path);
+		stopDiff();
 		const f = await client.fileAt(path);
 		if (!f) return goto(`/s/${set.slug}`);
 		base = { commit: f.commit, blob: f.blob_sha };
@@ -573,16 +637,16 @@
 			<button class:on={!formatted} onclick={() => setFormatted(false)}>Markdown</button>
 		</div>
 		<button class:on={mode === 'split'} onclick={() => setMode(mode === 'split' ? 'source' : 'split')} title="Mod-Shift-p: the rendered page beside the editor">Side by side</button>
-		{#if myDrafts.length || hasDraft}
-			<button class="primary" onclick={() => (committing = true)} title="Mod-s. Uncommitted edits are kept as drafts and committed by themselves after 10 quiet minutes.">
-				Commit {myDrafts.length || 1} file{(myDrafts.length || 1) === 1 ? '' : 's'}…</button>
-		{/if}
+		<button class="pill" class:dirty={myDrafts.length > 0} onclick={() => (tab = 'pending')} title="What isn't committed yet">
+			{branch === 'main' ? 'Live' : branch} · {myDrafts.length ? `${myDrafts.length} uncommitted` : 'all committed'}</button>
+		<button class:primary={myDrafts.length > 0} disabled={!myDrafts.length && !hasDraft} onclick={() => (committing = true)}
+			title="Mod-s. Uncommitted edits commit themselves after 10 quiet minutes.">Commit…</button>
+		<button onclick={() => (tab = 'history')} class:on={tab === 'history'}>History</button>
 		<details class="versions">
-			<summary class="button">Versions</summary>
+			<summary class="button">More</summary>
 			<div class="menu small">
-				<a href="/s/{set.slug}/history?path={encodeURIComponent(path)}{branch !== 'main' ? '&ref=' + encodeURIComponent(branch) : ''}">History of this document</a>
-				<a href="/s/{set.slug}/history{branch !== 'main' ? '?ref=' + encodeURIComponent(branch) : ''}">History of the set</a>
-				<a href={viewURL(set.slug, path, branch)}>Read-only view (pick any version)</a>
+				<a href="/s/{set.slug}/history{branch !== 'main' ? '?ref=' + encodeURIComponent(branch) : ''}">Full history of the set (page)</a>
+				<a href={viewURL(set.slug, path, branch)}>Read-only view (any branch or tag)</a>
 				{#if props.change}<a href="/s/{set.slug}/changes/{props.change.number}">Change #{props.change.number} (review)</a>{/if}
 				{#if branch !== 'main' && set.policy?.editing !== 'reviewed'}<a href={editURL(set.slug, 'main', path)}>The live documents (main)</a>{/if}
 				<a href="/s/{set.slug}/activity">Activity: branches, changes, stages</a>
@@ -611,6 +675,10 @@
 	{:else if message}
 		<div class="bar notice small {status === 'error' ? 'bad' : ''}">{message}</div>
 	{/if}
+	{#if diffing}
+		<div class="bar notice small">Showing what changed since {diffing}. Accept keeps an edit, Reject undoes it.
+			<button onclick={stopDiff}>Done</button></div>
+	{/if}
 	{#if othersHere.length}
 		<div class="bar notice small">{othersHere.map((o) => o.username).join(', ')} {othersHere.length === 1 ? 'is' : 'are'} editing this document too (saved {ago(othersHere[0].updated_at)}).</div>
 	{/if}
@@ -618,14 +686,41 @@
 	<div class="body" class:split={mode === 'split'}>
 		<Tree set={set.slug} {branch} paths={allPaths()} current={path} mine={myDrafts} {others} {titles}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} />
-		<div class="editor" class:formatted bind:this={host}></div>
+		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
+		{#if viewing}
+			<div class="version">
+				<div class="vbar small">
+					<b>{viewing.latest ? 'The last committed version' : 'An earlier version'}</b>
+					<span class="muted">{viewing.message.split('\n')[0]} · {viewing.login || viewing.author}, {ago(viewing.at)} · {short(viewing.commit)}</span>
+					<span class="spacer"></span>
+					<button onclick={compareVersion}>Compare with current</button>
+					{#if !viewing.latest || hasDraft}<button onclick={restoreVersion}>Restore this version</button>{/if}
+					<button class="primary" onclick={() => (viewing = null)}>Back to current</button>
+				</div>
+				<div class="vdoc"><Doc html={viewing.html} /></div>
+			</div>
+		{/if}
 		{#if mode === 'split'}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="preview-pane" bind:this={pane} onscroll={previewScrolled} onclick={previewClick}>
 				<Doc {html} bind:el={docEl} />
 			</div>
 		{/if}
-		<Context set={set.slug} {branch} {headings} {links} {backlinks} {titles} onHeading={toLine} />
+		<aside class="side" aria-label="About this document">
+			<div class="tabs small" role="tablist">
+				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')}>Document</button>
+				<button role="tab" aria-selected={tab === 'pending'} class:on={tab === 'pending'} onclick={() => (tab = 'pending')}>Uncommitted{myDrafts.length ? ` (${myDrafts.length})` : ''}</button>
+				<button role="tab" aria-selected={tab === 'history'} class:on={tab === 'history'} onclick={() => (tab = 'history')}>History</button>
+			</div>
+			{#if tab === 'doc'}
+				<Context set={set.slug} {branch} {headings} {links} {backlinks} {titles} onHeading={toLine} />
+			{:else if tab === 'pending'}
+				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
+					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />
+			{:else}
+				<History {client} set={set.slug} {path} viewing={viewing?.commit ?? null} refresh={historyTick} onOpen={openVersion} />
+			{/if}
+		</aside>
 	</div>
 </div>
 
@@ -645,9 +740,9 @@
 	/* minmax(0, 1fr): a wide table or diagram scrolls inside its pane instead of widening
 	   it. One-pane layouts have two columns: the hidden pane takes no grid cell, so a
 	   0-width column for it would catch the visible one. */
-	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 250px; min-height: 0; }
-	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 250px; }
-	@media (max-width: 1100px) { .body { grid-template-columns: 200px minmax(0, 1fr); } .body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); } .body :global(.context) { display: none; } }
+	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 290px; min-height: 0; }
+	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 290px; }
+	@media (max-width: 1100px) { .body { grid-template-columns: 200px minmax(0, 1fr); } .body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); } .body .side { display: none; } }
 	.editor { min-height: 0; min-width: 0; overflow: hidden; }
 	.editor :global(.cm-content) { max-width: 820px; margin: 0 auto; padding: 1.2rem 1.6rem 40vh; }
 	.body.split .editor { border-right: 1px solid var(--line); }
@@ -655,6 +750,17 @@
 	.editor.formatted :global(.cm-lineNumbers), .editor.formatted :global(.cm-foldGutter) { display: none; }
 	.editor.formatted :global(.cm-gutters) { background: none; border: 0; }
 	.bar a.set { font-weight: 600; }
+	.pill { border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; }
+	.pill.dirty { border-color: var(--warn); color: var(--warn); }
+	.editor.hidden { display: none; }
+	.version { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg2); }
+	.vbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.4rem 1rem; border-bottom: 1px solid var(--line); background: var(--bg); }
+	.vdoc { overflow: auto; padding: 1.2rem 1.6rem 40vh; }
+	.vdoc :global(.doc) { margin: 0 auto; background: var(--bg); padding: 1rem 1.4rem; border-radius: var(--radius); }
+	.side { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg2); padding: 0.5rem 0.7rem; }
+	.tabs { display: flex; gap: 0.2rem; margin-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
+	.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 0.3rem 0.4rem; color: var(--muted); }
+	.tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 	.bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 	.versions { position: relative; }
 	.versions summary { list-style: none; cursor: pointer; }

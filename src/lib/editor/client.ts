@@ -84,6 +84,12 @@ export function makeClient(set: string, branch: string) {
 				throw e;
 			}
 		},
+		/** Commits on the branch, newest first; of one file when path is given. */
+		async history(path = '', limit = 50) {
+			const q = new URLSearchParams({ ref: branch, limit: String(limit) });
+			if (path) q.set('path', path);
+			return (await call<{ commits: Commit[] }>('GET', `/sets/${s}/history?${q}`)).body.commits;
+		},
 		/** The set's documents on main, from the library index: titles and kinds. */
 		async library() {
 			return (await call<{ docs: { path: string; title: string; kind: string; status: string }[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
@@ -98,3 +104,12 @@ export function makeClient(set: string, branch: string) {
 }
 
 export type Client = ReturnType<typeof makeClient>;
+
+export interface Commit {
+	commit: string;
+	message: string;
+	author: string;
+	login?: string;
+	at: string;
+	url: string;
+}
