@@ -37,13 +37,13 @@ async function split(page: Page) {
 }
 
 test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
-	await page.goto(editURL('design.md'));
+	await page.goto(editURL('spec/design.md'));
 	await expect(page.locator('.cm-editor')).toBeVisible();
 	await split(page);
 	await typeAtEnd(page, '\n\nA paragraph typed in the browser.\n');
 	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
 	const drafts = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
-	expect(drafts.body.mine.map((d: any) => d.path)).toEqual(['design.md']);
+	expect(drafts.body.mine.map((d: any) => d.path)).toEqual(['spec/design.md']);
 	await expect(page.locator('.preview-pane .doc')).toContainText('A paragraph typed in the browser.');
 
 	await typeAtEnd(page, '\n```mermaid\nflowchart LR\n  Web --> Docver\n```\n');
@@ -54,7 +54,7 @@ test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
 	await page.getByPlaceholder('What changed (optional)').fill('Typed in the browser');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
-	const file = await api(dev.dan, 'GET', `/sets/demo/files/design.md?ref=${encodeURIComponent(branch)}`);
+	const file = await api(dev.dan, 'GET', `/sets/demo/files/spec/design.md?ref=${encodeURIComponent(branch)}`);
 	expect(file.body.content).toContain('A paragraph typed in the browser.');
 	expect(file.body.content).toContain('Web --> Docver');
 	const after = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
@@ -62,7 +62,7 @@ test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
 });
 
 test('lint marks a broken wiki link', async ({ page }) => {
-	await page.goto(editURL('design.md'));
+	await page.goto(editURL('spec/design.md'));
 	await split(page);
 	await typeAtEnd(page, '\nSee [[no-such-doc]].\n');
 	await expect(page.locator('.cm-lint-marker-error').first()).toBeVisible({ timeout: 10_000 });
@@ -76,7 +76,7 @@ test('lint marks a broken wiki link', async ({ page }) => {
 });
 
 test('the editor is formatted by default, and Markdown on request', async ({ page }) => {
-	await page.goto(editURL('design.md'));
+	await page.goto(editURL('spec/design.md'));
 	const content = page.locator('.cm-content');
 	// Not focused yet: the frontmatter is a card, not YAML.
 	await expect(content.locator('.cm-lp-frontmatter table.frontmatter')).toBeVisible();
@@ -102,10 +102,10 @@ test('the editor is formatted by default, and Markdown on request', async ({ pag
 	await expect(content).toContainText('Some bold and [[overview]].');
 	await page.keyboard.press('End');
 	await content.locator('.cm-lp-wiki').last().click();
-	await expect(page).toHaveURL(/\/edit\/overview\.md\?branch=feature%2Fcaching$/);
+	await expect(page).toHaveURL(/\/edit\/spec\/overview\.md\?branch=feature%2Fcaching$/);
 	await page.goBack();
 	// Back again, with the edits made before following the link.
-	await expect(page).toHaveURL(/\/edit\/design\.md\?/);
+	await expect(page).toHaveURL(/\/edit\/spec\/design\.md\?/);
 	await expect(content).toContainText('Formatted heading');
 
 	// Markdown: the plain text, for this page only; a reload opens formatted again.
@@ -124,18 +124,18 @@ test('the editor is formatted by default, and Markdown on request', async ({ pag
 });
 
 test('a draft whose file changed on the branch is merged', async ({ page }) => {
-	await page.goto(editURL('requirements.md'));
+	await page.goto(editURL('spec/requirements.md'));
 	await typeAtEnd(page, '\n\nDan wrote this.\n');
 	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
 
 	// Eve commits to the same file.
-	const f = await api(dev.eve, 'GET', `/sets/demo/files/requirements.md?ref=${encodeURIComponent(branch)}`);
+	const f = await api(dev.eve, 'GET', `/sets/demo/files/spec/requirements.md?ref=${encodeURIComponent(branch)}`);
 	const tree = await api(dev.eve, 'GET', `/sets/demo/tree?ref=${encodeURIComponent(branch)}`);
 	const c = await api(dev.eve, 'POST', '/sets/demo/commits', {
 		branch,
 		base_commit: tree.body.commit,
 		message: "Eve's edit",
-		changes: [{ op: 'put', path: 'requirements.md', content: f.body.content + '\nEve wrote this.\n', blob_sha: f.body.blob_sha }]
+		changes: [{ op: 'put', path: 'spec/requirements.md', content: f.body.content + '\nEve wrote this.\n', blob_sha: f.body.blob_sha }]
 	});
 	expect(c.status).toBe(201);
 
@@ -148,19 +148,19 @@ test('a draft whose file changed on the branch is merged', async ({ page }) => {
 	await page.getByRole('button', { name: 'Done merging' }).click();
 	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
 	const d = await api(dev.dan, 'GET', `/sets/demo/drafts?branch=${encodeURIComponent(branch)}`);
-	expect(d.body.mine.find((x: any) => x.path === 'requirements.md').status).toBe('clean');
+	expect(d.body.mine.find((x: any) => x.path === 'spec/requirements.md').status).toBe('clean');
 
 	await page.keyboard.press('Control+s');
 	await page.getByPlaceholder('What changed (optional)').fill('Merged with Eve');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
-	const after = await api(dev.dan, 'GET', `/sets/demo/files/requirements.md?ref=${encodeURIComponent(branch)}`);
+	const after = await api(dev.dan, 'GET', `/sets/demo/files/spec/requirements.md?ref=${encodeURIComponent(branch)}`);
 	expect(after.body.content).toContain('Dan wrote this.');
 	expect(after.body.content).toContain('Eve wrote this.');
 });
 
 test('the read view draws Mermaid and copies Markdown', async ({ page }) => {
-	await page.goto(`/s/demo/view/design.md?ref=${encodeURIComponent(branch)}`);
+	await page.goto(`/s/demo/view/spec/design.md?ref=${encodeURIComponent(branch)}`);
 	await expect(page.locator('figure.mermaid svg').first()).toBeVisible({ timeout: 30_000 });
 	await page.getByRole('button', { name: 'Copy Markdown' }).click();
 	const clip = await page.evaluate(() => navigator.clipboard.readText());
@@ -169,7 +169,7 @@ test('the read view draws Mermaid and copies Markdown', async ({ page }) => {
 });
 
 test('pasting an image uploads it and inserts its fixed URL', async ({ page }) => {
-	await page.goto(editURL('design.md'));
+	await page.goto(editURL('spec/design.md'));
 	await page.locator('.cm-content').click();
 	await page.keyboard.press('Control+End');
 	await page.evaluate(() => {
@@ -188,9 +188,9 @@ test('pasting an image uploads it and inserts its fixed URL', async ({ page }) =
 
 test('a direct set is edited in place on main', async ({ page }) => {
 	// The read view of main offers Edit; the editor opens on main without a branch.
-	await page.goto('/s/library/view/overview.md');
+	await page.goto('/s/library/view/spec/overview.md');
 	await page.getByRole('link', { name: 'Edit', exact: true }).click();
-	await expect(page).toHaveURL(/\/s\/library\/edit\/overview\.md$/);
+	await expect(page).toHaveURL(/\/s\/library\/edit\/spec\/overview\.md$/);
 	await expect(page.locator('.cm-editor')).toBeVisible();
 	await typeAtEnd(page, '\n\nWritten straight into main.\n');
 	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
@@ -198,28 +198,28 @@ test('a direct set is edited in place on main', async ({ page }) => {
 	await page.getByPlaceholder('What changed (optional)').fill('Edited in place');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText(/Committed [0-9a-f]{7}/)).toBeVisible({ timeout: 30_000 });
-	const file = await api(dev.dan, 'GET', '/sets/library/files/overview.md?ref=main');
+	const file = await api(dev.dan, 'GET', '/sets/library/files/spec/overview.md?ref=main');
 	expect(file.body.content).toContain('Written straight into main.');
 	// And it reads back on main.
-	await page.goto('/s/library/view/overview.md');
+	await page.goto('/s/library/view/spec/overview.md');
 	await expect(page.locator('.doc')).toContainText('Written straight into main.');
 	// Without a branch the editor goes to main too.
-	await page.goto('/s/library/edit/overview.md');
+	await page.goto('/s/library/edit/spec/overview.md');
 	await expect(page.locator('.cm-editor')).toBeVisible();
 	// A reviewed set still refuses main.
-	const r = await page.goto('/s/demo/edit/design.md?branch=main');
+	const r = await page.goto('/s/demo/edit/spec/design.md?branch=main');
 	expect(r?.status()).toBe(400);
 });
 
 test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
-	const design = await api(dev.dan, 'GET', '/sets/library/files/design.md?ref=main');
+	const design = await api(dev.dan, 'GET', '/sets/library/files/spec/design.md?ref=main');
 	await api(dev.dan, 'POST', '/sets/library/commits', {
 		branch: 'main',
 		base_commit: tree.body.commit,
 		message: 'QA and research',
 		changes: [
-			{ op: 'put', path: 'design.md', blob_sha: design.body.blob_sha,
+			{ op: 'put', path: 'spec/design.md', blob_sha: design.body.blob_sha,
 				content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays.\n' },
 			{ op: 'put', path: 'qa/checkout.md', content: '# Checkout QA\n\nSteps that verify [[design#Checkout]].\n' },
 			{ op: 'put', path: 'research/providers.md', content: '# Payment providers\n\nWhich provider fits, per [[design]].\n' }
@@ -239,9 +239,9 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 
 	// The tree: folders, documents by title.
 	const nav = page.locator('nav.tree');
-	await expect(nav.getByRole('button', { name: /qa/ })).toBeVisible();
+	await expect(nav.locator('.space', { hasText: 'QA' })).toBeVisible();
 	await nav.getByRole('link', { name: 'Library design' }).click();
-	await expect(page).toHaveURL(/\/s\/library\/edit\/design\.md$/);
+	await expect(page).toHaveURL(/\/s\/library\/edit\/spec\/design\.md$/);
 
 	// Beside it: outline, and who links here.
 	const ctx = page.locator('aside.side .context');
@@ -253,7 +253,7 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 
 	// A [[link]] in the document opens it, at the heading.
 	await page.locator('.cm-content .cm-lp-wiki').first().click();
-	await expect(page).toHaveURL(/\/edit\/design\.md#checkout$/);
+	await expect(page).toHaveURL(/\/edit\/spec\/design\.md#checkout$/);
 
 	// Organize: move a document into another folder (committed at once).
 	page.once('dialog', (d) => d.accept('research/old-providers.md'));
@@ -268,7 +268,7 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 });
 
 test('versions: uncommitted edits, commit from the panel, open, compare and restore', async ({ page }) => {
-	await page.goto('/s/library/edit/requirements.md');
+	await page.goto('/s/library/edit/spec/requirements.md');
 	await expect(page.locator('.cm-editor')).toBeVisible();
 	await expect(page.locator('button.pill')).toHaveText(/Live · all committed/);
 
@@ -312,6 +312,40 @@ test('versions: uncommitted edits, commit from the panel, open, compare and rest
 	await page.keyboard.press('Enter');
 	await expect(page.locator('button.pill')).toHaveText(/all committed/, { timeout: 30_000 });
 	await expect
-		.poll(async () => (await api(dev.dan, 'GET', '/sets/library/files/requirements.md?ref=main')).body.content, { timeout: 15_000 })
+		.poll(async () => (await api(dev.dan, 'GET', '/sets/library/files/spec/requirements.md?ref=main')).body.content, { timeout: 15_000 })
 		.not.toContain('First requirement.');
+});
+
+test('spaces: sections in the sidebar, templates, organizing an older layout', async ({ page }) => {
+	// Documents laid out the old way, at the top of the set.
+	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
+	await api(dev.dan, 'POST', '/sets/library/commits', {
+		branch: 'main',
+		base_commit: tree.body.commit,
+		message: 'Old layout',
+		changes: [
+			{ op: 'put', path: 'caching.md', content: '---\ndoc_type: research\ntitle: Caching\n---\n# Caching\n' },
+			{ op: 'put', path: 'api.md', content: '---\ndoc_type: design\ntitle: API\n---\n# API\n\nSee [[caching]].\n' }
+		]
+	});
+	await page.goto('/s/library/edit/spec/overview.md');
+	const nav = page.locator('nav.tree');
+	for (const s of ['Spec', 'Research', 'Changes', 'QA']) await expect(nav.locator('.space', { hasText: s })).toBeVisible();
+	await expect(nav.locator('.organize')).toContainText('2 documents are outside the spaces');
+
+	page.once('dialog', (d) => {
+		expect(d.message()).toContain('api.md  →  spec/api.md');
+		expect(d.message()).toContain('caching.md  →  research/caching.md');
+		d.accept();
+	});
+	await nav.getByRole('button', { name: 'Organize into spaces…' }).click();
+	await expect(nav.locator('.organize')).toBeHidden({ timeout: 15_000 });
+	await expect(nav.locator('a[title="spec/api.md"]')).toBeVisible();
+	expect((await api(dev.dan, 'GET', '/sets/library/files/research/caching.md?ref=main')).status).toBe(200);
+
+	// New in a space starts from its template.
+	page.once('dialog', (d) => d.accept('changes/add-search'));
+	await nav.locator('section', { has: page.locator('.space', { hasText: 'Changes' }) }).getByRole('button', { name: '+' }).click();
+	await expect(page).toHaveURL(/\/edit\/changes\/add-search\.md$/);
+	await expect(page.locator('.cm-content')).toContainText('Spec updates');
 });

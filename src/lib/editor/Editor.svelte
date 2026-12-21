@@ -15,6 +15,7 @@
 	import History from './History.svelte';
 	import type { Commit } from './client.js';
 	import { render, resolveWiki } from '../render/index.js';
+	import { templateFor } from '../library.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
@@ -47,7 +48,7 @@
 	let deleted = $state(untrack(() => props.draft?.deleted ?? false));
 	let saved: string = untrack(() => (props.draft ? (props.draft.content ?? '') : (props.file?.content ?? '')));
 	const isNew = untrack(() => !props.file && !props.draft);
-	const template = !path.includes('/') && path.endsWith('.md') && !/^readme\.md$/i.test(path) ? '---\ndoc_type: \ntitle: \n---\n\n# \n' : '';
+	const template = templateFor(path);
 
 	let text = $state(isNew ? template : saved);
 	let status: 'saved' | 'unsaved' | 'saving' | 'offline' | 'stale' | 'conflict' | 'error' = $state(untrack(() => (props.draft ? 'saved' : 'saved')));
@@ -444,6 +445,21 @@
 		const p = cleanPath(prompt('New document (a name, or folder/name):', folder));
 		if (p) goto(editURL(set.slug, branch, p));
 	}
+	/** Moving an older set's documents into the spaces: the plan, then one commit. */
+	async function organize() {
+		await flush();
+		const plan = await client.organizePlan();
+		if (!plan.moves.length) return alert('Nothing to move: every document is in a space (or its place there is taken).');
+		const list = plan.moves.map((m) => `${m.from}  →  ${m.to}`).join('\n');
+		if (!confirm(`Move these documents into the spaces, as one commit?\n\n${list}\n\nLinks keep working.`)) return;
+		try {
+			await client.organize(plan.commit);
+			const moved = plan.moves.find((m) => m.from === path);
+			goto(moved ? editURL(set.slug, branch, moved.to) : location.href, { invalidateAll: true });
+		} catch (e) {
+			message = `Organizing: ${(e as Error).message}`;
+		}
+	}
 	/** Rename or move: the new file and the old one's removal, committed together. */
 	async function moveFile(from: string) {
 		const to = cleanPath(prompt(`Rename or move ${from} to:`, from));
@@ -647,9 +663,9 @@
 			<div class="menu small">
 				<a href="/s/{set.slug}/history{branch !== 'main' ? '?ref=' + encodeURIComponent(branch) : ''}">Full history of the set (page)</a>
 				<a href={viewURL(set.slug, path, branch)}>Read-only view (any branch or tag)</a>
-				{#if props.change}<a href="/s/{set.slug}/changes/{props.change.number}">Change #{props.change.number} (review)</a>{/if}
+				{#if props.change}<a href="/s/{set.slug}/changes/{props.change.number}">Review #{props.change.number}</a>{/if}
 				{#if branch !== 'main' && set.policy?.editing !== 'reviewed'}<a href={editURL(set.slug, 'main', path)}>The live documents (main)</a>{/if}
-				<a href="/s/{set.slug}/activity">Activity: branches, changes, stages</a>
+				<a href="/s/{set.slug}/activity">Activity: branches, reviews, stages</a>
 				{#if hasDraft}<button onclick={discard}>Discard my uncommitted edits</button>{/if}
 			</div>
 		</details>
@@ -685,7 +701,8 @@
 
 	<div class="body" class:split={mode === 'split'}>
 		<Tree set={set.slug} {branch} paths={allPaths()} current={path} mine={myDrafts} {others} {titles}
-			onNew={newFile} onMove={moveFile} onDelete={deleteFile} />
+			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
+			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
 		{#if viewing}
 			<div class="version">
@@ -747,7 +764,7 @@
 	.editor :global(.cm-content) { max-width: 820px; margin: 0 auto; padding: 1.2rem 1.6rem 40vh; }
 	.body.split .editor { border-right: 1px solid var(--line); }
 	/* Formatted reads as a page: no line numbers (lint marks still show in Markdown). */
-	.editor.formatted :global(.cm-lineNumbers), .editor.formatted :global(.cm-foldGutter) { display: none; }
+	.editor.formatted :global(.cm-lineNumbers), .editor.formatted :global(.cm-foldGutter) { display: none !important; }
 	.editor.formatted :global(.cm-gutters) { background: none; border: 0; }
 	.bar a.set { font-weight: 600; }
 	.pill { border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; }

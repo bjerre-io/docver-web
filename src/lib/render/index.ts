@@ -80,6 +80,8 @@ export function resolveWiki(target: string, paths: string[]): string | null {
 	return (
 		paths.find((p) => p.toLowerCase().replace(/\.md$/, '') === lower) ??
 		paths.find((p) => (p.split('/').pop() ?? '').toLowerCase().replace(/\.md$/, '') === lower) ??
+		// The end of a path: [[platform/x]] finds spec/platform/x.md.
+		paths.find((p) => p.toLowerCase().replace(/\.md$/, '').endsWith('/' + lower)) ??
 		null
 	);
 }

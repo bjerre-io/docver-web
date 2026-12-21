@@ -2,6 +2,7 @@
 	// The set's documents as folders, by title where the library knows one. Organizing
 	// happens here: new document (in a folder), rename or move, delete.
 	import { editURL } from '../format.js';
+	import { spaces } from '../library.js';
 	interface Props {
 		set: string;
 		branch: string;
@@ -13,8 +14,10 @@
 		onNew: (folder: string) => void;
 		onMove: (path: string) => void;
 		onDelete: (path: string) => void;
+		canOrganize: boolean;
+		onOrganize: () => void;
 	}
-	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete }: Props = $props();
+	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize }: Props = $props();
 
 	type Node = { name: string; path: string; folders: Node[]; files: string[] };
 	const tree = $derived.by(() => {
@@ -32,6 +35,10 @@
 		}
 		return root;
 	});
+	// The spaces' folders, and everything outside them ("Other").
+	const spaceNodes = $derived(spaces.map((sp) => ({ ...sp, node: tree.folders.find((f) => f.name === sp.dir) })));
+	const other = $derived({ ...tree, folders: tree.folders.filter((f) => !spaces.some((sp) => sp.dir === f.name)) } as Node);
+	const outside = $derived(paths.filter((p) => p.endsWith('.md') && !/^readme\.md$/i.test(p) && !spaces.some((sp) => p.startsWith(sp.dir + '/'))));
 	// Folders start open; closing one is remembered for the session.
 	let closed: Record<string, boolean> = $state({});
 	const label = (p: string) => titles[p] ?? (p.split('/').pop() ?? p).replace(/\.md$/, '');
@@ -68,17 +75,40 @@
 {/snippet}
 
 <nav class="tree small" aria-label="Documents">
-	<div class="head">
-		<span class="muted">Documents</span>
-		<button onclick={() => onNew('')}>New</button>
-	</div>
-	{@render folder(tree, 0)}
+	{#if canOrganize && outside.length}
+		<div class="organize">
+			{outside.length} document{outside.length === 1 ? ' is' : 's are'} outside the spaces.
+			<button onclick={onOrganize}>Organize into spaces…</button>
+		</div>
+	{/if}
+	{#each spaceNodes as sp (sp.dir)}
+		<section>
+			<div class="head" title={sp.hint}>
+				<span class="space">{sp.label}</span>
+				<button class="add-doc" title="New document in {sp.label}" onclick={() => onNew(sp.dir + '/')}>+</button>
+			</div>
+			{#if sp.node}{@render folder(sp.node, 0)}{:else}<div class="empty muted">{sp.hint}</div>{/if}
+		</section>
+	{/each}
+	{#if other.files.length || other.folders.length}
+		<section>
+			<div class="head"><span class="space">Other</span>
+				<button class="add-doc" title="New document" onclick={() => onNew('')}>+</button></div>
+			{@render folder(other, 0)}
+		</section>
+	{/if}
 </nav>
 
 <style>
 	.tree { padding: 0.5rem 0.4rem; overflow: auto; background: var(--bg2); border-right: 1px solid var(--line); }
-	.head { display: flex; justify-content: space-between; align-items: center; padding: 0 0.3rem 0.4rem; }
-	.head button { padding: 0.1rem 0.5rem; }
+	section { margin-bottom: 0.7rem; }
+	.head { display: flex; justify-content: space-between; align-items: center; padding: 0.2rem 0.3rem; }
+	.space { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+	.head button.add-doc { border: 0; background: none; padding: 0 0.4rem; color: var(--muted); font-size: 1rem; line-height: 1; }
+	.head button.add-doc:hover { color: var(--accent); }
+	.empty { padding: 0.1rem 0.9rem 0.3rem; font-size: 0.78rem; }
+	.organize { margin: 0 0.2rem 0.7rem; padding: 0.5rem; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--bg); }
+	.organize button { margin-top: 0.4rem; }
 	.row { display: flex; align-items: center; gap: 0.25rem; position: relative; border-radius: var(--radius); min-height: 1.7rem; }
 	.row:hover { background: var(--line); }
 	.file a { flex: 1; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.15rem 0.3rem; }

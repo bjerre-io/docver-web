@@ -72,7 +72,7 @@
 		</section>
 	</div>
 
-	<h2>Changes</h2>
+	<h2>Reviews</h2>
 	<table class="list">
 		<tbody>
 			{#each open as c (c.number)}
@@ -84,7 +84,7 @@
 					<td>{#if data.user?.canWrite}<a href={editURL(set.slug, c.branch)}>Edit</a>{/if}</td>
 				</tr>
 			{:else}
-				<tr><td class="muted">No open changes.</td></tr>
+				<tr><td class="muted">No open reviews.</td></tr>
 			{/each}
 		</tbody>
 	</table>

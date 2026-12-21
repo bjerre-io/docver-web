@@ -90,6 +90,12 @@ export function makeClient(set: string, branch: string) {
 			if (path) q.set('path', path);
 			return (await call<{ commits: Commit[] }>('GET', `/sets/${s}/history?${q}`)).body.commits;
 		},
+		async organizePlan() {
+			return (await call<{ commit: string; moves: { from: string; to: string }[] }>('GET', `/sets/${s}/organize`)).body;
+		},
+		async organize(commit: string) {
+			return (await call<{ commit: string }>('POST', `/sets/${s}/organize`, { commit })).body;
+		},
 		/** The set's documents on main, from the library index: titles and kinds. */
 		async library() {
 			return (await call<{ docs: { path: string; title: string; kind: string; status: string }[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
