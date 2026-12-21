@@ -59,6 +59,7 @@ table.list th { font-weight: 600; color: var(--muted); font-size: 0.85rem; }
 .badge.approved, .badge.baseline, .badge.final { border-color: var(--ok); color: var(--ok); }
 .badge.changes_requested, .badge.abandoned { border-color: var(--bad); color: var(--bad); }
 .badge.pqa { border-color: var(--accent); color: var(--accent); }
+.badge.curated { border-color: var(--ok); color: var(--ok); }
 button, .button, input, select, textarea { font: inherit; color: inherit; }
 button, .button {
 	border: 1px solid var(--line); background: var(--bg2); border-radius: var(--radius);

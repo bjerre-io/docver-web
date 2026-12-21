@@ -1,64 +1,50 @@
 <script lang="ts">
-	import { ago, stateLabel } from '#lib/format.js';
+	import DocList from '#lib/components/DocList.svelte';
+	import { kindLabel, kindOrder } from '#lib/library.js';
+	import { stateLabel } from '#lib/format.js';
 	let { data } = $props();
 </script>
 
-{#snippet changes(list: any[], empty: string)}
-	{#if list.length === 0}
-		<p class="muted">{empty}</p>
-	{:else}
-		<table class="list">
-			<tbody>
-				{#each list as c (c.set + c.number)}
-					<tr>
-						<td><a href="/s/{c.set}/changes/{c.number}">{c.title}</a><div class="muted small">{c.set} · #{c.number} · {c.branch}</div></td>
-						<td><span class="badge {c.state}">{stateLabel[c.state] ?? c.state}</span></td>
-						<td class="muted small">{c.opened_by}, {ago(c.opened_at)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	{/if}
-{/snippet}
+<svelte:head><title>Library · Design docs</title></svelte:head>
 
 <main class="page">
-	<form class="row" method="GET" action="/sets">
-		<input name="q" placeholder="Search sets by title" style="flex:1" />
+	<form class="row" method="GET" action="/">
+		<input name="q" value={data.q.q} placeholder="Search documents: titles, summaries, paths" style="flex:1" autofocus />
+		<select name="kind" value={data.q.kind}>
+			<option value="">Any kind</option>
+			{#each kindOrder as k}<option value={k}>{kindLabel(k)}</option>{/each}
+		</select>
+		<select name="status" value={data.q.status}>
+			<option value="">Draft or curated</option>
+			<option value="curated">Curated</option>
+			<option value="draft">Draft</option>
+		</select>
 		<button>Search</button>
-		<span class="muted small">or go to</span>
-		<input name="design" type="number" min="1" placeholder="design #" style="width:7rem" form="lookup-design" />
-		<button form="lookup-design">Open</button>
 	</form>
-	<form id="lookup-design" method="GET" action="/lookup"></form>
 
-	<div class="grid2" style="margin-top:1rem">
-		<section>
-			<h2>My open changes</h2>
-			{@render changes(data.mine, 'None. Start a branch from a set.')}
-		</section>
-		<section>
-			<h2>Waiting for review or acceptance</h2>
-			{@render changes(data.waiting, 'Nothing waiting.')}
-		</section>
-	</div>
+	{#if data.searched}
+		<h2>{data.docs.length} document{data.docs.length === 1 ? '' : 's'}</h2>
+		<DocList docs={data.docs} empty="Nothing matches." />
+	{:else}
+		<div class="grid2" style="margin-top:1rem">
+			<section>
+				<h2>Recently changed</h2>
+				<DocList docs={data.docs} empty="No documents yet. Create a set to start." />
+			</section>
+			<section>
+				<h2>Curated</h2>
+				<DocList docs={data.curated} empty="Nothing curated yet." />
+			</section>
+		</div>
+	{/if}
 
-	<h2>Recent sets</h2>
-	<table class="list">
-		<thead><tr><th>Set</th><th>Kind</th><th>Stage</th><th>Numbers</th><th>Open changes</th></tr></thead>
-		<tbody>
-			{#each data.sets as s (s.slug)}
-				<tr>
-					<td><a href="/s/{s.slug}">{s.title}</a><div class="muted small mono">{s.slug}</div></td>
-					<td>{s.kind}</td>
-					<td><span class="badge {s.stage}">{s.stage}</span></td>
-					<td class="small">
-						{#each s.ids.design as d}<span class="badge">design {d}</span> {/each}
-						{#each s.ids.devlog as d}<span class="badge">dev log {d}</span> {/each}
-					</td>
-					<td>{s.open_changes?.length ?? 0}</td>
-				</tr>
+	{#if data.waiting.length}
+		<h2>Changes waiting for review</h2>
+		<ul>
+			{#each data.waiting as c (c.set + c.number)}
+				<li><a href="/s/{c.set}/changes/{c.number}">{c.title}</a> <span class="muted small">{c.set} #{c.number} · {stateLabel[c.state] ?? c.state} · {c.opened_by}</span></li>
 			{/each}
-		</tbody>
-	</table>
-	<p><a href="/sets">All sets</a></p>
+		</ul>
+	{/if}
+	<p class="small"><a href="/sets">All sets</a></p>
 </main>

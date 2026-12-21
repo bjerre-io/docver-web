@@ -1,5 +1,5 @@
 import { load as get, enc } from '#lib/server/api.js';
-import { render } from '#lib/render/index.js';
+import { render, slugify } from '#lib/render/index.js';
 import { viewURL } from '#lib/format.js';
 import type { PageServerLoad } from './$types';
 
@@ -17,6 +17,13 @@ export const load: PageServerLoad = async (event) => {
 	const paths: string[] = tree.files.map((f: any) => f.path);
 	const path = event.params.path || paths.find((p) => p.endsWith('.md')) || '';
 	const file = path ? await get<any>(event, `/sets/${s}/files/${enc(path)}?${q}`) : null;
+	// Linked from: the library index is of main.
+	const backlinks =
+		path && ref === 'main' ? (await get<{ backlinks: any[] }>(event, `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).backlinks.map((b) => ({
+					...b,
+					target_slug: b.target_heading ? slugify(b.target_heading) : ''
+				}))
+			: [];
 	const r = file ? render(file.content, { paths, path, link: (p, h) => viewURL(set, p, ref) + (h ? '#' + h : '') }) : null;
 	return {
 		ref,
@@ -27,6 +34,10 @@ export const load: PageServerLoad = async (event) => {
 		html: r?.html ?? '',
 		title: r?.title ?? path,
 		problems: r?.problems ?? [],
+		headings: (r?.headings ?? []).filter((h) => h.level >= 2 && h.level <= 3),
+		kind: (r?.frontmatter?.doc_type as string | undefined) ?? null,
+		status: r?.frontmatter?.status === 'curated' ? 'curated' : 'draft',
+		backlinks,
 		refs: {
 			branches: branches.branches.map((b: any) => b.name),
 			tags: timeline.events.map((e: any) => e.tag)

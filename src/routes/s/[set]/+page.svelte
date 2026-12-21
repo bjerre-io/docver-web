@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { ago, short, stateLabel, viewURL, editURL } from '#lib/format.js';
+	import DocList from '#lib/components/DocList.svelte';
+	import { byKind, kindLabel } from '#lib/library.js';
 	let { data, form } = $props();
 	const set = $derived(data.set);
 	const docs = $derived(data.tree.files.filter((f: any) => f.path.endsWith('.md')));
@@ -9,6 +11,8 @@
 	const closed = $derived(data.changes.filter((c: any) => ['accepted', 'abandoned'].includes(c.state)));
 	const nextStage = $derived(set.stage === 'baseline' ? 'pqa' : set.stage === 'pqa' || set.stage === 'final' ? 'final' : null);
 	let bType = $state(set.kind === 'fix' ? 'fix' : 'feature');
+	const direct = $derived(set.policy?.editing !== 'reviewed');
+	const groups = $derived(byKind(data.library));
 </script>
 
 <svelte:head><title>{set.title} · Design docs</title></svelte:head>
@@ -27,16 +31,25 @@
 		{#each set.ids.devlog as d} · <a href="/lookup/devlog/{d}">dev log {d}</a>{/each}
 	</p>
 
-	<div class="grid2">
+	<!-- The collection: the set's documents on main, by kind. -->
+	{#if direct && data.user?.canWrite}
+		<p class="row small"><a class="button" href={editURL(set.slug, 'main')}>Edit documents</a>
+			<span class="muted">Edited in place: changes save as you type and commit to main.</span></p>
+	{/if}
+	{#if groups.length === 0}
+		<p class="muted">{docs.length ? 'Indexing the documents…' : 'No documents yet.'}</p>
+	{/if}
+	{#each groups as [kind, list] (kind)}
 		<section>
-			<h2>Documents on main</h2>
-			{#if docs.length === 0}<p class="muted">No documents yet.</p>{/if}
-			<ul>
-				{#each docs as f (f.path)}<li><a href={viewURL(set.slug, f.path)}>{f.path}</a></li>{/each}
-			</ul>
-			{#if other.length}<p class="muted small">Also: {other.map((f: any) => f.path).join(', ')}</p>{/if}
+			<h2>{kindLabel(kind)}</h2>
+			<DocList docs={list} showSet={false} />
 		</section>
+	{/each}
+	{#if other.length}<p class="muted small">Also in the set: {other.map((f: any) => f.path).join(', ')}</p>{/if}
 
+	<details open={!direct} style="margin-top:1.5rem">
+	<summary><strong>History, branches and changes</strong> <span class="muted small">{direct ? 'optional for this set: main is edited in place' : 'this set is reviewed: changes are accepted into main'}</span></summary>
+	<div class="grid2">
 		<section>
 			<h2>Stage</h2>
 			<ol class="small" style="padding-left:1.2rem">
@@ -97,7 +110,8 @@
 		{#each data.branches as b (b.name)}
 			<li><span class="mono">{b.name}</span> {short(b.head)}
 				{#if b.change} · <a href="/s/{set.slug}/changes/{b.change}">change #{b.change}</a>{/if}
-				{#if (b.name !== 'main' || set.policy?.editing !== 'reviewed') && data.user?.canWrite} · <a href={editURL(set.slug, b.name)}>edit</a>{/if}</li>
+				{#if (b.name !== 'main' || direct) && data.user?.canWrite} · <a href={editURL(set.slug, b.name)}>edit</a>{/if}</li>
 		{/each}
 	</ul>
+	</details>
 </main>

@@ -5,13 +5,14 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
 	const s = encodeURIComponent(event.params.set);
-	const [timeline, branches, changes, tree] = await Promise.all([
+	const [timeline, branches, changes, tree, docs] = await Promise.all([
 		get<{ events: any[] }>(event, `/sets/${s}/timeline`),
 		get<{ branches: any[] }>(event, `/sets/${s}/branches`),
 		get<{ changes: any[] }>(event, `/sets/${s}/changes`),
-		get<any>(event, `/sets/${s}/tree?ref=main`)
+		get<any>(event, `/sets/${s}/tree?ref=main`),
+		get<{ docs: any[] }>(event, `/docs?set=${s}&limit=500`)
 	]);
-	return { timeline: timeline.events, branches: branches.branches, changes: changes.changes, tree };
+	return { timeline: timeline.events, branches: branches.branches, changes: changes.changes, tree, library: docs.docs };
 };
 
 async function act<T>(fn: () => Promise<T>) {

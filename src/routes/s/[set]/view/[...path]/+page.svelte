@@ -3,12 +3,19 @@
 	import Doc from '#lib/components/Doc.svelte';
 	import CopyBar from '#lib/components/CopyBar.svelte';
 	import { short, viewURL, editURL } from '#lib/format.js';
+	import { kindLabel, linkedAs } from '#lib/library.js';
 	let { data } = $props();
 	let el: HTMLElement | undefined = $state();
 	const set = $derived(data.set.slug);
 	const permalink = $derived(viewURL(set, data.path, data.commit));
 	const isBranch = $derived(data.ref !== 'main' && data.refs.branches.includes(data.ref));
 	// A direct set is edited in place: main is editable.
+	// Linked from, grouped by how the linking document relates (Verified by, Cited by...).
+	const linked = $derived.by(() => {
+		const g = new Map<string, any[]>();
+		for (const b of data.backlinks) g.set(linkedAs(b.kind), [...(g.get(linkedAs(b.kind)) ?? []), b]);
+		return [...g.entries()];
+	});
 	const editable = $derived(isBranch || (data.ref === 'main' && data.set.policy?.editing !== 'reviewed'));
 </script>
 
@@ -32,12 +39,25 @@
 
 	<div style="display:grid;grid-template-columns:200px 1fr;gap:1.5rem;margin-top:1rem">
 		<nav class="small">
+			{#if data.headings.length > 1}
+				<div class="toc">
+					<div class="muted">On this page</div>
+					{#each data.headings as h (h.slug + h.line)}
+						<div style="padding-left:{(h.level - 2) * 0.8}rem"><a href="#{h.slug}">{h.text}</a></div>
+					{/each}
+				</div>
+			{/if}
+			<div class="muted">Documents</div>
 			{#each data.paths as p (p)}
 				<div><a href={viewURL(set, p, data.ref)} style={p === data.path ? 'font-weight:600' : ''}>{p}</a></div>
 			{/each}
 		</nav>
 		<div>
 			{#if data.file}
+				<div class="row small" style="gap:0.4rem;margin-bottom:0.3rem">
+					{#if data.kind}<span class="badge kind-{data.kind}">{kindLabel(data.kind)}</span>{/if}
+					<span class="badge {data.status}">{data.status}</span>
+				</div>
 				<CopyBar source={data.file.content} {el} {permalink} />
 				{#if data.problems.length}
 					<details class="notice small" style="margin:0.6rem 0"><summary>{data.problems.length} lint problem{data.problems.length === 1 ? '' : 's'}</summary>
@@ -45,9 +65,35 @@
 					</details>
 				{/if}
 				<Doc html={data.html} bind:el />
+				{#if data.ref === 'main'}
+					<section class="linked">
+						{#each linked as [label, list] (label)}
+							<h3>{label}</h3>
+							<ul>
+								{#each list as b (b.set + b.path + b.heading + b.target_heading)}
+									<li><a href={viewURL(b.set, b.path)}>{b.title}</a>
+										{#if b.set !== set}<span class="muted small">in {b.set_title}</span>{/if}
+										{#if b.heading && b.heading !== b.title}<span class="muted small">· {b.heading}</span>{/if}
+										{#if b.target_heading}<span class="muted small">→ <a href="#{b.target_slug}">{b.target_heading}</a></span>{/if}
+										{#if b.summary}<div class="muted small">{b.summary}</div>{/if}
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class="muted small">Nothing links here yet.</p>
+						{/each}
+					</section>
+				{/if}
 			{:else}
 				<p class="muted">This set has no documents at {data.ref}.</p>
 			{/if}
 		</div>
 	</div>
 </main>
+
+<style>
+	.toc { margin-bottom: 1rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
+	.linked { margin-top: 2rem; padding-top: 0.6rem; border-top: 1px solid var(--line); max-width: 820px; }
+	.linked h3 { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; }
+	.linked ul { padding-left: 1.1rem; margin: 0; }
+</style>

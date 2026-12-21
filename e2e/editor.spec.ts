@@ -196,3 +196,43 @@ test('a direct set is edited in place on main', async ({ page }) => {
 	const r = await page.goto('/s/demo/edit/design.md?branch=main');
 	expect(r?.status()).toBe(400);
 });
+
+test('the library: search, collections by kind, Linked from', async ({ page }) => {
+	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
+	const design = await api(dev.dan, 'GET', '/sets/library/files/design.md?ref=main');
+	await api(dev.dan, 'POST', '/sets/library/commits', {
+		branch: 'main',
+		base_commit: tree.body.commit,
+		message: 'QA and research',
+		changes: [
+			{ op: 'put', path: 'design.md', blob_sha: design.body.blob_sha,
+				content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays.\n' },
+			{ op: 'put', path: 'qa/checkout.md', content: '# Checkout QA\n\nSteps that verify [[design#Checkout]].\n' },
+			{ op: 'put', path: 'research/providers.md', content: '# Payment providers\n\nWhich provider fits, per [[design]].\n' }
+		]
+	});
+
+	// Home: search across sets.
+	await page.goto('/?q=provider');
+	await expect(page.locator('.doclist')).toContainText('Payment providers');
+	await expect(page.locator('.doclist')).toContainText('Which provider fits, per design.');
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Curated' })).toBeVisible();
+	await expect(page.locator('section', { has: page.getByRole('heading', { name: 'Curated' }) })).toContainText('Library design');
+
+	// The set: documents grouped by kind.
+	await page.goto('/s/library');
+	await expect(page.getByRole('heading', { name: 'QA instructions' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Research' })).toBeVisible();
+	await page.getByRole('link', { name: 'Library design' }).click();
+
+	// The document: badges, contents, and who links here.
+	await expect(page.locator('.badge.curated')).toBeVisible();
+	await expect(page.locator('.toc')).toBeHidden(); // one h2 only: no contents
+	const linked = page.locator('.linked');
+	await expect(linked.getByRole('heading', { name: 'Verified by' })).toBeVisible();
+	await expect(linked.getByRole('heading', { name: 'Cited by' })).toBeVisible();
+	await expect(linked).toContainText('Checkout QA');
+	await linked.getByRole('link', { name: 'Checkout', exact: true }).click();
+	await expect(page).toHaveURL(/#checkout$/);
+});
