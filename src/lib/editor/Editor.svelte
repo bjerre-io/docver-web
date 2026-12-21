@@ -16,6 +16,9 @@
 	import type { Commit } from './client.js';
 	import { render, resolveWiki } from '../render/index.js';
 	import { templateFor } from '../library.js';
+	import { page } from '$app/state';
+	import { stages, results, stageOf, setFrontmatter, appendRun, runLine, stageLabel } from '../work.js';
+	import type { DocMeta } from './client.js';
 	import { ORDER_FILE, readOrder, writeOrder, drop, dirOf, nameOf, type Order } from '../order.js';
 	import { extensions } from './setup.js';
 	import { livePreview } from './livePreview.js';
@@ -121,6 +124,8 @@
 	});
 	// Titles and kinds from the library index (main), and what links here.
 	let titles: Record<string, string> = $state({});
+	let meta: Record<string, DocMeta> = $state({});
+	let uncovered: { path: string; title: string }[] = $state([]);
 	let backlinks: any[] | null = $state(null);
 	// The sidebar order, from docver.yaml on this branch.
 	let orderDoc: Record<string, any> = {};
@@ -134,6 +139,8 @@
 		try {
 			const docs = await client.library();
 			titles = Object.fromEntries(docs.map((d) => [d.path, d.title]));
+			meta = Object.fromEntries(docs.map((d) => [d.path, d]));
+			if (set.kind === 'project') client.coverage().then((c) => (uncovered = c.filter((x) => !x.covered_by.length)), () => {});
 			if (branch === 'main') backlinks = await client.backlinks(path);
 		} catch {
 			/* the panel stays without them */
@@ -337,6 +344,32 @@
 		await commitPaths(null, commitMsg.trim());
 	}
 	/** Commits my drafts on this branch: all of them, or the paths picked. */
+	// Where work stands: a change's stage, a QA run. Both edit this document's text
+	// and commit it at once, so the stage and the run are in git with the document.
+	const workHere = $derived(branch === 'main' && set.policy?.editing !== 'reviewed' && !deleted);
+	const isChangeDoc = path.startsWith('changes/');
+	const isQADoc = path.startsWith('qa/');
+	const stage = $derived(isChangeDoc ? stageOf(text) : '');
+	let doneNote = $state(false);
+	let running = $state(false);
+	let runResult = $state('pass');
+	let runNote = $state('');
+	const specLinks = $derived(links.filter((l) => l.path.startsWith('spec/')));
+	async function setStage(to: string) {
+		if (to === stage) return;
+		setText(setFrontmatter(text, 'status', to));
+		await commitPaths([path], `${titles[path] ?? path}: ${stageLabel(to).toLowerCase()}`);
+		if (to === 'done') doneNote = true;
+		loadLibrary();
+	}
+	async function recordRun() {
+		const who = (page.data.user as any)?.username ?? 'someone';
+		setText(appendRun(text, runLine(runResult, who, runNote)));
+		running = false;
+		await commitPaths([path], `QA run of ${titles[path] ?? path}: ${runResult}`);
+		runNote = '';
+		loadLibrary();
+	}
 	async function commitPaths(paths: string[] | null, msg: string) {
 		if (status === 'conflict') {
 			message = 'Merge first: the file changed on the branch.';
@@ -693,6 +726,15 @@
 		{#if branch !== 'main'}<span class="badge pqa" title="Edits here go to this branch, not to the live documents">branch {branch}</span>{/if}
 		{#if deleted}<span class="badge changes_requested">deleted</span>{/if}
 		<span class="small status {status}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
+		{#if isChangeDoc && workHere}
+			<select class="stage {stage}" value={stage} onchange={(e) => setStage((e.currentTarget as HTMLSelectElement).value)} title="Where this change stands (its status), committed when changed">
+				{#each stages as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
+			</select>
+		{/if}
+		{#if isQADoc && workHere}
+			<button onclick={() => (running = !running)} class:on={running} title="Record a run of this procedure under Runs">Record run…</button>
+			{#if meta[path]?.last_result}<span class="small run {meta[path].last_result}">last run {meta[path].last_result}, {meta[path].last_run?.slice(0, 10)}</span>{/if}
+		{/if}
 		<span class="spacer"></span>
 		{#if committedNote}<span class="ok small">{committedNote}</span>{/if}
 		<div class="seg" title="How the editor shows the text">
@@ -718,6 +760,26 @@
 		</details>
 	</div>
 
+	{#if running}
+		<form class="bar notice" onsubmit={(e) => (e.preventDefault(), recordRun())}>
+			<span class="small">Run of this procedure:</span>
+			<div class="seg">
+				{#each results as r (r)}<button type="button" class:on={runResult === r} onclick={() => (runResult = r)}>{r}</button>{/each}
+			</div>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input bind:value={runNote} placeholder="Note: build tested, what failed (optional)" style="flex:1" autofocus />
+			<button class="primary">Record</button>
+			<button type="button" onclick={() => (running = false)}>Cancel</button>
+		</form>
+	{/if}
+	{#if doneNote}
+		<div class="bar notice small done">
+			<span>Done. Bring the spec up to date with what this change did{specLinks.length ? ':' : ' (it links to no spec documents; see its Spec updates).'}</span>
+			{#each specLinks as l (l.path)}<a href={editURL(set.slug, branch, l.path)}>{titles[l.path] ?? l.label}</a>{/each}
+			<span class="spacer"></span>
+			<button onclick={() => (doneNote = false)}>Later</button>
+		</div>
+	{/if}
 	{#if committing}
 		<form class="bar notice" onsubmit={(e) => (e.preventDefault(), commit())}>
 			<span class="small">Commit {myDrafts.length ? myDrafts.join(', ') : path}{branch !== 'main' ? ' to ' + branch : ''}:</span>
@@ -747,7 +809,7 @@
 	{/if}
 
 	<div class="body" class:split={mode === 'split'}>
-		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {order} onDrop={dropDoc}
+		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} {order} onDrop={dropDoc}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
@@ -814,6 +876,14 @@
 	.editor.formatted :global(.cm-lineNumbers), .editor.formatted :global(.cm-foldGutter) { display: none !important; }
 	.editor.formatted :global(.cm-gutters) { background: none; border: 0; }
 	.bar a.set { font-weight: 600; }
+	select.stage { font-size: 0.85rem; padding: 0.15rem 0.4rem; border-radius: 999px; }
+	select.stage.in-progress { border-color: var(--accent); color: var(--accent); }
+	select.stage.done { border-color: var(--ok); color: var(--ok); }
+	select.stage.dropped { color: var(--muted); }
+	.run.pass { color: var(--ok); }
+	.run.fail { color: var(--bad); }
+	.run.partial, .run.blocked { color: var(--warn); }
+	.notice.done { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 	.pill { border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; }
 	.pill.dirty { border-color: var(--warn); color: var(--warn); }
 	.editor.hidden { display: none; }

@@ -4,6 +4,8 @@
 	import { editURL } from '../format.js';
 	import { spaces } from '../library.js';
 	import { sortFiles, type Order } from '../order.js';
+	import { isClosed, stageLabel } from '../work.js';
+	import type { DocMeta } from './client.js';
 	interface Props {
 		set: string;
 		branch: string;
@@ -19,9 +21,15 @@
 		onOrganize: () => void;
 		/** The sidebar order (docver.yaml), and dropping a dragged document into a folder. */
 		order: Order;
+		/** Stages and last runs from the library index; spec documents no QA links to. */
+		meta: Record<string, DocMeta>;
+		uncovered: { path: string; title: string }[];
 		onDrop: (from: string, dir: string, before: string | null, shown: string[]) => void;
 	}
-	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop }: Props = $props();
+	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop, meta, uncovered }: Props = $props();
+	let showClosed = $state(false);
+	const closedCount = $derived(paths.filter((p) => p.startsWith('changes/') && isClosed(meta[p]?.stage)).length);
+	let showUncovered = $state(false);
 
 	// Dragging: a document onto another (before or after it), a folder or a section.
 	let dragging: string | null = $state(null);
@@ -89,13 +97,15 @@
 <svelte:window onclick={() => (menu = null)} />
 
 {#snippet folder(n: Node, depth: number)}
-	{#each sorted(n.files) as p (p)}
+	{#each sorted(n.files).filter((p) => showClosed || !(p.startsWith('changes/') && isClosed(meta[p]?.stage))) as p (p)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="row file" class:cur={p === current} class:dragging={dragging === p} class:drop-before={isOver(p, false)} class:drop-after={isOver(p, true)}
 			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true"
 			ondragstart={(e) => { dragging = p; e.dataTransfer?.setData('text/plain', p); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
 			ondragend={() => (dragging = over = null)} ondragover={(e) => overFile(e, p)} ondrop={(e) => dropOnFile(e, p)}>
 			<a href={editURL(set, branch, p)} title={p}>{label(p)}</a>
+			{#if p.startsWith('changes/') && meta[p]?.stage}<span class="stage {meta[p].stage}" title="Stage">{stageLabel(meta[p].stage ?? '')}</span>{/if}
+			{#if p.startsWith('qa/') && meta[p]?.last_result}<span class="run {meta[p].last_result}" title="Last run {meta[p].last_run?.slice(0, 10)}: {meta[p].last_result}">{meta[p].last_result === 'pass' ? '✓' : meta[p].last_result === 'fail' ? '✗' : '!'}</span>{/if}
 			{#if mine.includes(p)}<span title="Your edits, not committed yet" class="dot warn">●</span>{/if}
 			{#if others.some((o) => o.paths.includes(p))}<span title="Someone else is editing" class="dot muted">◆</span>{/if}
 			<button class="more" title="Rename, move or delete" onclick={(e) => (e.stopPropagation(), (menu = menu === p ? null : p))}>⋯</button>
@@ -133,6 +143,16 @@
 				<button class="add-doc" title="New document in {sp.label}" onclick={() => onNew(sp.dir + '/')}>+</button>
 			</div>
 			{#if sp.node}{@render folder(sp.node, 0)}{:else}<div class="empty muted">{sp.hint}</div>{/if}
+			{#if sp.dir === 'changes' && closedCount}
+				<button class="fold muted" onclick={() => (showClosed = !showClosed)}>{showClosed ? 'Hide' : 'Show'} {closedCount} done or dropped</button>
+			{/if}
+			{#if sp.dir === 'qa' && uncovered.length}
+				<button class="fold warn" onclick={() => (showUncovered = !showUncovered)} title="Spec documents no QA document links to">
+					{showUncovered ? '▾' : '▸'} {uncovered.length} spec document{uncovered.length === 1 ? '' : 's'} without QA</button>
+				{#if showUncovered}
+					{#each uncovered as u (u.path)}<a class="uncovered" href={editURL(set, branch, u.path)}>{u.title}</a>{/each}
+				{/if}
+			{/if}
 		</section>
 	{/each}
 	{#if other.files.length || other.folders.length || dragging}
@@ -164,6 +184,16 @@
 	button.add, button.more { border: 0; background: none; padding: 0 0.35rem; visibility: hidden; color: var(--muted); }
 	.row:hover button.add, .row:hover button.more, .row.cur button.more { visibility: visible; }
 	.dot { font-size: 0.7rem; }
+	.stage { font-size: 0.68rem; padding: 0 0.35rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+	.stage.ready { color: var(--fg); }
+	.stage.in-progress { border-color: var(--accent); color: var(--accent); }
+	.stage.done { color: var(--ok); }
+	.run { font-size: 0.75rem; padding: 0 0.2rem; }
+	.run.pass { color: var(--ok); }
+	.run.fail { color: var(--bad); }
+	.run.partial, .run.blocked { color: var(--warn); }
+	button.fold { border: 0; background: none; padding: 0.15rem 0.9rem; font-size: 0.78rem; text-align: left; }
+	a.uncovered { display: block; padding: 0.1rem 1.4rem; font-size: 0.8rem; }
 	.row.file { cursor: grab; }
 	.row.dragging { opacity: 0.4; }
 	.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }

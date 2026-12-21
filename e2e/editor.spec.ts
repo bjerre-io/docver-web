@@ -386,3 +386,51 @@ test('drag to organize: reorder within a space, move to another', async ({ page 
 	expect((await api(dev.dan, 'GET', '/sets/library/files/spec/aa-beta.md?ref=main')).status).toBe(404);
 	await expect(page.locator('aside.side .context')).toContainText('Beta'); // Alpha still links to it
 });
+
+test('work: a change moves through stages, a QA run is recorded, coverage shows', async ({ page }) => {
+	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
+	await api(dev.dan, 'POST', '/sets/library/commits', {
+		branch: 'main',
+		base_commit: tree.body.commit,
+		message: 'Work to track',
+		changes: [
+			{ op: 'put', path: 'changes/add-search.md', content: '---\nstatus: proposed\n---\n\n# Add search\n\n## Affects\n\n[[design]]\n' },
+			{ op: 'put', path: 'qa/zz-search.md', content: '# Search QA\n\n## Covers\n\n[[requirements]]\n\n## Runs\n' }
+		]
+	});
+	const file = async (p: string) => (await api(dev.dan, 'GET', `/sets/library/files/${p}?ref=main`)).body?.content ?? '';
+	const nav = page.locator('nav.tree');
+
+	await page.goto('/s/library/edit/changes/add-search.md');
+	const stage = page.locator('select.stage');
+	await expect(stage).toHaveValue('proposed');
+	await stage.selectOption('in-progress');
+	await expect.poll(() => file('changes/add-search.md'), { timeout: 15_000 }).toContain('status: in-progress');
+	await expect(nav.locator('.row.file', { hasText: 'Add search' }).locator('.stage')).toHaveText('In progress');
+
+	// Done: the prompt points at the spec documents it links to, and it folds away.
+	await stage.selectOption('done');
+	const done = page.locator('.notice.done');
+	await expect(done).toContainText('Bring the spec up to date');
+	await expect(done.getByRole('link', { name: 'Library design' })).toBeVisible();
+	await expect.poll(() => file('changes/add-search.md'), { timeout: 15_000 }).toContain('status: done');
+	await expect(nav.locator('.row.file', { hasText: 'Add search' })).toHaveCount(0);
+	await nav.getByRole('button', { name: /Show 1 done or dropped/ }).click();
+	await expect(nav.locator('.row.file', { hasText: 'Add search' })).toBeVisible();
+
+	// A QA run.
+	await page.goto('/s/library/edit/qa/zz-search.md');
+	await page.getByRole('button', { name: 'Record run…' }).click();
+	await page.getByRole('button', { name: 'fail', exact: true }).click();
+	await page.getByPlaceholder(/Note/).fill('no results for umlauts');
+	await page.getByRole('button', { name: 'Record', exact: true }).click();
+	await expect.poll(() => file('qa/zz-search.md'), { timeout: 15_000 }).toMatch(/## Runs\n\n- \d{4}-\d{2}-\d{2} · fail · dan — no results for umlauts\n$/);
+	await expect(nav.locator('.row.file', { hasText: 'Search QA' }).locator('.run.fail')).toBeVisible();
+	await expect(page.locator('.bar .run.fail')).toContainText('last run fail');
+
+	// Coverage: spec documents no QA links to are listed under QA.
+	const gap = nav.getByRole('button', { name: /spec documents? without QA/ });
+	await expect(gap).toBeVisible();
+	await gap.click();
+	await expect(nav.locator('a.uncovered').first()).toBeVisible();
+});

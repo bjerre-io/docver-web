@@ -98,7 +98,11 @@ export function makeClient(set: string, branch: string) {
 		},
 		/** The set's documents on main, from the library index: titles and kinds. */
 		async library() {
-			return (await call<{ docs: { path: string; title: string; kind: string; status: string }[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
+			return (await call<{ docs: DocMeta[] }>('GET', `/docs?set=${s}&limit=500`)).body.docs;
+		},
+		/** Each spec document with the QA documents that link to it. */
+		async coverage() {
+			return (await call<{ spec: { path: string; title: string; covered_by: { path: string; title: string; last_run?: string; last_result?: string }[] }[] }>('GET', `/sets/${s}/coverage`)).body.spec;
 		},
 		async backlinks(path: string) {
 			return (await call<{ backlinks: any[] }>('GET', `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).body.backlinks;
@@ -118,4 +122,15 @@ export interface Commit {
 	login?: string;
 	at: string;
 	url: string;
+}
+
+/** A document as the library index has it (main). */
+export interface DocMeta {
+	path: string;
+	title: string;
+	kind: string;
+	status: string;
+	stage?: string;
+	last_run?: string;
+	last_result?: string;
 }
