@@ -508,3 +508,45 @@ test('copy as reference: a heading in the outline, the document in the read view
 	await page.getByRole('button', { name: 'Copy reference' }).click();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docver:demo/spec/design.md@accepted/1#decisions');
 });
+
+test('beads: the panel, heading chips, task status, outline dots, sidebar progress, search', async ({ page }) => {
+	// The dev backend seeds four beads into spec/design.md (Checkout and the whole
+	// document); a task item for one of them.
+	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
+	const design = await api(dev.dan, 'GET', '/sets/library/files/spec/design.md?ref=main');
+	await api(dev.dan, 'POST', '/sets/library/commits', {
+		branch: 'main',
+		base_commit: tree.body.commit,
+		message: 'A plan item',
+		changes: [{ op: 'put', path: 'spec/design.md', blob_sha: design.body.blob_sha,
+			content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays.\n\n* [ ] card form\n' }]
+	});
+	await page.goto('/s/library/edit/spec/design.md');
+	const ctx = page.locator('aside.side .context');
+	const panel = ctx.locator('.beads-panel');
+	await expect(panel.locator('h3')).toContainText('2/4');
+	// Open beads by section; the changed one wants a rebase; closed ones on request.
+	await expect(panel.locator('.bead')).toHaveCount(2);
+	await expect(panel.locator('.bead.in_progress')).toContainText('Take payments');
+	await expect(panel.locator('.bead', { hasText: 'Refunds' }).locator('.drift')).toHaveText('⟲');
+	await panel.getByRole('button', { name: 'all' }).click();
+	await expect(panel.locator('.bead')).toHaveCount(4);
+	await expect(panel).toContainText('Whole document');
+	// The outline's Checkout heading has a dot: it needs a rebase.
+	await expect(ctx.locator('.hrow', { hasText: 'Checkout' }).locator('.dot.rebase')).toBeVisible();
+	// A chip after the heading in the editor, and the item's bead, closed on an open box.
+	// The commit above reindexed the set, which recomputed drift against the seeded base
+	// (abc, no such commit): both open Checkout beads read as changed.
+	await expect(page.locator('.cm-bead-chip.rebase')).toHaveText('◐ 1  ○ 1  ✓ 1  ⟲ 2');
+	await expect(page.locator('.cm-bead-chip.mismatch')).toHaveText('✓ dv-card');
+	// The sidebar: 2 of 4 closed, behind the design.
+	await expect(page.locator('.beads', { hasText: '2/4' })).toContainText('⟲');
+	// The read view has the chip too.
+	await page.goto('/s/library/view/spec/design.md');
+	await expect(page.locator('.doc h2#checkout .bead-chip')).toHaveText('◐ 1  ○ 1  ✓ 1  ⟲ 2');
+	// A bead id finds where it points.
+	await page.goto('/search?q=dv-pay');
+	await expect(page.locator('main')).toContainText('dv-pay: Take payments');
+	await page.getByRole('link', { name: /spec\/design\.md › Checkout/ }).click();
+	await expect(page).toHaveURL(/\/view\/spec\/design\.md#checkout$/);
+});

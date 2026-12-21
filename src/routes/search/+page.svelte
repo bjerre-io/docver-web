@@ -1,7 +1,8 @@
 <script lang="ts">
 	import DocList from '#lib/components/DocList.svelte';
 	import { kindLabel, kindOrder } from '#lib/library.js';
-	import { stateLabel } from '#lib/format.js';
+	import { stateLabel, viewURL } from '#lib/format.js';
+	import { glyph } from '#lib/beads.js';
 	let { data } = $props();
 </script>
 
@@ -22,6 +23,15 @@
 		<button>Search</button>
 	</form>
 
+	{#if data.beads.length}
+		<h2>{glyph(data.beads[0].status)} {data.beads[0].id}: {data.beads[0].title}</h2>
+		<ul class="beads">
+			{#each data.beads as b (b.set + b.path + b.section + b.role)}
+				<li><a href="{viewURL(b.set ?? '', b.path)}{b.section ? '#' + b.section : ''}">{b.path}{b.heading ? ` › ${b.heading}` : ''}</a>
+					<span class="muted small">{b.set} · {b.role}{b.drift !== 'current' ? ` · ${b.drift}` : ''}</span></li>
+			{/each}
+		</ul>
+	{/if}
 	{#if data.searched}
 		<h2>{data.docs.length} document{data.docs.length === 1 ? '' : 's'}</h2>
 		<DocList docs={data.docs} empty="Nothing matches." />

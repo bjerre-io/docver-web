@@ -4,6 +4,7 @@
 	import CopyBar from '#lib/components/CopyBar.svelte';
 	import { short, viewURL, editURL } from '#lib/format.js';
 	import { kindLabel, linkedAs } from '#lib/library.js';
+	import { chip, glyph } from '#lib/beads.js';
 	let { data } = $props();
 	let el: HTMLElement | undefined = $state();
 	const set = $derived(data.set.slug);
@@ -15,6 +16,26 @@
 		const g = new Map<string, any[]>();
 		for (const b of data.backlinks) g.set(linkedAs(b.kind), [...(g.get(linkedAs(b.kind)) ?? []), b]);
 		return [...g.entries()];
+	});
+	// A chip after each heading beads point at: `◐ 1  ○ 2  ⟲ 1`, the beads in its title.
+	$effect(() => {
+		const root = el;
+		const beads = data.beads;
+		void data.html; // the document re-renders: put the chips back
+		if (!root) return;
+		root.querySelectorAll('.bead-chip').forEach((c) => c.remove());
+		const by = new Map<string, typeof beads>();
+		for (const b of beads) if (b.section) by.set(b.section, [...(by.get(b.section) ?? []), b]);
+		for (const [slug, bs] of by) {
+			const h = root.querySelector(`[id="${CSS.escape(slug)}"]`);
+			if (!h || !/^H[1-6]$/.test(h.tagName)) continue;
+			const c = chip(bs);
+			const span = document.createElement('span');
+			span.className = 'bead-chip' + (c.some((x) => x.status === 'rebase') ? ' rebase' : '');
+			span.textContent = c.map((x) => `${x.glyph} ${x.n}`).join('  ');
+			span.title = bs.map((b) => `${glyph(b.status)} ${b.id} ${b.title}${b.drift !== 'current' ? ` (${b.drift})` : ''}`).join('\n');
+			h.append(span);
+		}
 	});
 	const editable = $derived(isBranch || (data.ref === 'main' && data.set.policy?.editing !== 'reviewed'));
 </script>
@@ -92,6 +113,8 @@
 </main>
 
 <style>
+	:global(.bead-chip) { margin-left: 0.6em; font-size: 0.6em; font-weight: normal; color: var(--muted); white-space: nowrap; }
+	:global(.bead-chip.rebase) { color: #cf222e; }
 	.toc { margin-bottom: 1rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
 	.linked { margin-top: 2rem; padding-top: 0.6rem; border-top: 1px solid var(--line); max-width: 820px; }
 	.linked h3 { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; }

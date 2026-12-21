@@ -1,4 +1,5 @@
 // The editor's calls to docver, through the app's same-origin /api proxy.
+import type { DocBeads } from '../beads.js';
 export class HttpError extends Error {
 	constructor(
 		public status: number,
@@ -125,6 +126,10 @@ export function makeClient(set: string, branch: string) {
 		/** Each spec document with the QA documents that link to it. */
 		async coverage() {
 			return (await call<{ spec: { path: string; title: string; covered_by: { path: string; title: string; last_run?: string; last_result?: string }[] }[] }>('GET', `/sets/${s}/coverage`)).body.spec;
+		},
+		/** The beads pointing into a document, or (no path) the whole set with counts per document. */
+		async beads(path?: string) {
+			return (await call<DocBeads>('GET', `/sets/${s}/beads${path ? `?path=${encodeURIComponent(path)}` : ''}`)).body;
 		},
 		async backlinks(path: string) {
 			return (await call<{ backlinks: any[] }>('GET', `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).body.backlinks;

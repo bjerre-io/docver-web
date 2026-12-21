@@ -1,4 +1,5 @@
 import { load as get, enc } from '#lib/server/api.js';
+import type { Bead } from '#lib/beads.js';
 import { render, slugify } from '#lib/render/index.js';
 import { viewURL } from '#lib/format.js';
 import type { PageServerLoad } from './$types';
@@ -24,6 +25,8 @@ export const load: PageServerLoad = async (event) => {
 					target_slug: b.target_heading ? slugify(b.target_heading) : ''
 				}))
 			: [];
+	// Beads pointing here (main only, like the links); none when docver has no beads.
+	const beads: Bead[] = path && ref === 'main' ? ((await get<{ beads: Bead[] }>(event, `/sets/${s}/beads?path=${encodeURIComponent(path)}`).catch(() => null))?.beads ?? []) : [];
 	const r = file ? render(file.content, { paths, path, link: (p, h) => viewURL(set, p, ref) + (h ? '#' + h : '') }) : null;
 	return {
 		ref,
@@ -38,6 +41,7 @@ export const load: PageServerLoad = async (event) => {
 		kind: (r?.frontmatter?.doc_type as string | undefined) ?? null,
 		status: r?.frontmatter?.status === 'curated' ? 'curated' : 'draft',
 		backlinks,
+		beads,
 		refs: {
 			branches: branches.branches.map((b: any) => b.name),
 			tags: timeline.events.map((e: any) => e.tag)

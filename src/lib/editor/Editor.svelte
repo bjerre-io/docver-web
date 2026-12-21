@@ -26,6 +26,8 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
+	import type { DocBeads, BeadCounts } from '../beads.js';
+	import { beadChips } from './beadChips.js';
 	import { ago, short, editURL, viewURL } from '../format.js';
 
 	interface Props {
@@ -129,6 +131,19 @@
 	let meta: Record<string, DocMeta> = $state({});
 	let uncovered: { path: string; title: string }[] = $state([]);
 	let backlinks: any[] | null = $state(null);
+	// Beads pointing at this document (docver reads them from Dolt every 15 s), and
+	// counts per document for the sidebar. null: docver has none or can't say.
+	let docBeads: DocBeads | null = $state(null);
+	let setBeads: Record<string, BeadCounts> = $state({});
+	async function loadBeads() {
+		try {
+			const [d, all] = await Promise.all([client.beads(path), client.beads()]);
+			docBeads = d.sources.length ? d : null;
+			setBeads = all.docs ?? {};
+		} catch {
+			docBeads = null;
+		}
+	}
 	// The sidebar order, from docver.yaml on this branch.
 	let orderDoc: Record<string, any> = {};
 	let order: Order = $state({});
@@ -143,6 +158,7 @@
 			titles = Object.fromEntries(docs.map((d) => [d.path, d.title]));
 			meta = Object.fromEntries(docs.map((d) => [d.path, d]));
 			if (set.kind === 'project') client.coverage().then((c) => (uncovered = c.filter((x) => !x.covered_by.length)), () => {});
+			loadBeads();
 			if (branch === 'main') backlinks = await client.backlinks(path);
 		} catch {
 			/* the panel stays without them */
@@ -406,6 +422,15 @@
 
 	// Comments: threads on this document, highlighted where their quote is.
 	const marks = new Compartment();
+	// Bead chips after headings and on task items; follow the outline and the beads.
+	const chips = new Compartment();
+	$effect(() => {
+		const ext = beadChips(headings, docBeads?.beads ?? [], (slug) => {
+			const h = headings.find((x) => x.slug === slug);
+			if (h) toLine(h.line);
+		});
+		untrack(() => view?.dispatch({ effects: chips.reconfigure(ext) }));
+	});
 	let threads: Thread[] = $state([]);
 	let shares: ShareLink[] = $state([]);
 	let focusedThread: number | null = $state(null);
@@ -549,14 +574,24 @@
 		const d = await client.drafts();
 		const paths: string[] = [];
 		for (const op of ops) {
-			const draft = await client.getDraft(op.path);
-			const f = await client.fileAt(op.path);
-			if (op.content === null && !f) {
-				if (draft) await client.discard(op.path);
-				continue;
+			// A draft just committed is removed by the server a moment later: if it went
+			// between reading it and saving, save again as a new draft.
+			for (let attempt = 0; ; attempt++) {
+				const draft = await client.getDraft(op.path);
+				const f = await client.fileAt(op.path);
+				if (op.content === null && !f) {
+					if (draft) await client.discard(op.path).catch(() => {});
+					break;
+				}
+				try {
+					const head = attempt ? (await client.drafts()).head : d.head;
+					await client.saveDraft(op.path, op.content, draft?.base_commit ?? head, draft?.base_blob_sha ?? f?.blob_sha ?? '', draft?.version ?? 0);
+					paths.push(op.path);
+					break;
+				} catch (e) {
+					if (attempt || !(e instanceof HttpError && e.status === 412 && e.problem.conflict === 'draft-gone')) throw e;
+				}
 			}
-			await client.saveDraft(op.path, op.content, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f?.blob_sha ?? '', draft?.version ?? 0);
-			paths.push(op.path);
 		}
 		if (paths.length) await client.commit(msg, paths);
 	}
@@ -717,6 +752,7 @@
 					}),
 					merge.of([]),
 					marks.of([]),
+					chips.of([]),
 					live.of(formatted ? livePreview() : []),
 					EditorView.domEventHandlers({ mousedown: linkClick })
 				]
@@ -854,7 +890,7 @@
 	{/if}
 
 	<div class="body" class:split={mode === 'split'}>
-		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} {order} onDrop={dropDoc}
+		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} onDrop={dropDoc}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
@@ -885,7 +921,7 @@
 				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
 			</div>
 			{#if tab === 'doc'}
-				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} onHeading={toLine} />
+				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={toLine} />
 			{:else if tab === 'pending'}
 				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
 					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />

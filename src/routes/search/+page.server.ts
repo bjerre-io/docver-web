@@ -1,5 +1,6 @@
 import { load as get } from '#lib/server/api.js';
 import type { PageServerLoad } from './$types';
+import { isBeadID, type Bead } from '#lib/beads.js';
 
 // The library: documents across all sets, searchable; changes waiting on me below.
 export const load: PageServerLoad = async (event) => {
@@ -11,10 +12,13 @@ export const load: PageServerLoad = async (event) => {
 		qs ? Promise.resolve({ docs: [] }) : get<{ docs: any[] }>(event, '/docs?status=curated&limit=20'),
 		get<{ changes: any[] }>(event, '/changes')
 	]);
+	// A bead id finds the documents it points at.
+	const beads = isBeadID(q.q) ? await get<Bead[]>(event, `/beads/${encodeURIComponent(q.q.trim())}`).catch(() => [] as Bead[]) : [];
 	const me = event.locals.user!.username;
 	return {
 		q,
 		searched: !!qs,
+		beads,
 		docs: docs.docs,
 		curated: curated.docs,
 		// Changes waiting for someone: in review or approved, opened by someone else.
