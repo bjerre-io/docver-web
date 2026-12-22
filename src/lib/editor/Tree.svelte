@@ -51,8 +51,15 @@
 	}
 	function dropOnFile(e: DragEvent, p: string) {
 		e.preventDefault();
+		finishOnFile(p, !!over && 'path' in over && over.after);
+	}
+	function dropOnDir(e: DragEvent, dir: string) {
+		e.preventDefault();
+		e.stopPropagation();
+		finishOnDir(dir);
+	}
+	function finishOnFile(p: string, after: boolean) {
 		const from = dragging;
-		const after = over && 'path' in over && over.after;
 		dragging = over = null;
 		if (!from || from === p) return;
 		const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '/';
@@ -60,13 +67,100 @@
 		const before = after ? (shown.filter((x) => x !== from)[shown.filter((x) => x !== from).indexOf(p) + 1] ?? null) : p;
 		onDrop(from, dir, before, shown);
 	}
-	function dropOnDir(e: DragEvent, dir: string) {
-		e.preventDefault();
-		e.stopPropagation();
+	function finishOnDir(dir: string) {
 		const from = dragging;
 		dragging = over = null;
 		if (from) onDrop(from, dir, null, filesOf(dir));
 	}
+
+	// Touch: phones fire no drag events. A long press picks a document up, so a swipe
+	// still scrolls and a tap still opens it; the finger then works like the mouse above.
+	let nav: HTMLElement | undefined = $state();
+	let ghost: { label: string; x: number; y: number } | null = $state(null);
+	const HOLD_MS = 400;
+	$effect(() => {
+		const el = nav;
+		if (!el) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let start: { x: number; y: number; p: string } | null = null;
+		let touchDragging = false;
+		const cancel = () => {
+			clearTimeout(timer);
+			start = null;
+			if (touchDragging) dragging = over = null;
+			touchDragging = false;
+			ghost = null;
+		};
+		const target = (x: number, y: number): { path: string; after: boolean } | { dir: string } | null => {
+			const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-file], [data-dir]');
+			if (!hit || !el.contains(hit)) return null;
+			const file = hit.dataset.file;
+			if (file) {
+				const r = hit.getBoundingClientRect();
+				return { path: file, after: y > r.top + r.height / 2 };
+			}
+			return { dir: hit.dataset.dir ?? '/' };
+		};
+		const onStart = (e: TouchEvent) => {
+			if (e.touches.length !== 1) return cancel();
+			const row = (e.target as HTMLElement).closest<HTMLElement>('[data-file]');
+			if (!row || (e.target as HTMLElement).closest('button')) return;
+			const t = e.touches[0];
+			start = { x: t.clientX, y: t.clientY, p: row.dataset.file! };
+			timer = setTimeout(() => {
+				if (!start) return;
+				touchDragging = true;
+				dragging = start.p;
+				ghost = { label: label(start.p), x: start.x, y: start.y };
+				navigator.vibrate?.(15);
+			}, HOLD_MS);
+		};
+		const onMove = (e: TouchEvent) => {
+			if (!start) return;
+			const t = e.touches[0];
+			if (!touchDragging) {
+				// Moved before the press counted: it's a scroll.
+				if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 8) cancel();
+				return;
+			}
+			e.preventDefault(); // no scrolling while carrying a document
+			ghost = { label: ghost!.label, x: t.clientX, y: t.clientY };
+			over = target(t.clientX, t.clientY);
+			const r = el.getBoundingClientRect();
+			if (t.clientY < r.top + 40) el.scrollBy(0, -12);
+			else if (t.clientY > r.bottom - 40) el.scrollBy(0, 12);
+		};
+		const onEnd = (e: TouchEvent) => {
+			if (!touchDragging) return cancel();
+			e.preventDefault(); // no click: the link under the finger stays put
+			const t = e.changedTouches[0];
+			const to = target(t.clientX, t.clientY);
+			touchDragging = false;
+			clearTimeout(timer);
+			start = null;
+			ghost = null;
+			if (!to) dragging = over = null;
+			else if ('path' in to) finishOnFile(to.path, to.after);
+			else finishOnDir(to.dir);
+		};
+		// While a press may become a drag, the long-press menu would take it over.
+		const onMenu = (e: Event) => {
+			if (start || touchDragging) e.preventDefault();
+		};
+		el.addEventListener('touchstart', onStart, { passive: true });
+		el.addEventListener('touchmove', onMove, { passive: false });
+		el.addEventListener('touchend', onEnd, { passive: false });
+		el.addEventListener('touchcancel', cancel);
+		el.addEventListener('contextmenu', onMenu);
+		return () => {
+			cancel();
+			el.removeEventListener('touchstart', onStart);
+			el.removeEventListener('touchmove', onMove);
+			el.removeEventListener('touchend', onEnd);
+			el.removeEventListener('touchcancel', cancel);
+			el.removeEventListener('contextmenu', onMenu);
+		};
+	});
 	const isOver = (p: string, after: boolean) => !!over && 'path' in over && over.path === p && over.after === after;
 	const isOverDir = (d: string) => !!over && 'dir' in over && over.dir === d;
 
@@ -103,7 +197,7 @@
 	{#each sorted(n.files).filter((p) => showClosed || !(p.startsWith('changes/') && isClosed(meta[p]?.stage))) as p (p)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="row file" class:cur={p === current} class:dragging={dragging === p} class:drop-before={isOver(p, false)} class:drop-after={isOver(p, true)}
-			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true"
+			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true" data-file={p}
 			ondragstart={(e) => { dragging = p; e.dataTransfer?.setData('text/plain', p); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
 			ondragend={() => (dragging = over = null)} ondragover={(e) => overFile(e, p)} ondrop={(e) => dropOnFile(e, p)}>
 			<a href={editURL(set, branch, p)} title={p}>{label(p)}</a>
@@ -123,7 +217,7 @@
 	{/each}
 	{#each n.folders as f (f.path)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="row folder" class:drop-into={isOverDir(f.path)} style="padding-left:{depth * 0.8}rem"
+		<div class="row folder" class:drop-into={isOverDir(f.path)} data-dir={f.path} style="padding-left:{depth * 0.8}rem"
 			ondragover={(e) => overDir(e, f.path)} ondrop={(e) => dropOnDir(e, f.path)}>
 			<button class="twisty" onclick={() => (closed[f.path] = !closed[f.path])} aria-expanded={!closed[f.path]}>{closed[f.path] ? '▸' : '▾'} {f.name}</button>
 			<button class="add" title="New document in {f.name}/" onclick={() => onNew(f.path + '/')}>+</button>
@@ -132,7 +226,7 @@
 	{/each}
 {/snippet}
 
-<nav class="tree small" aria-label="Documents">
+<nav class="tree small" aria-label="Documents" bind:this={nav}>
 	{#if canOrganize && outside.length}
 		<div class="organize">
 			{outside.length} document{outside.length === 1 ? ' is' : 's are'} outside the spaces.
@@ -142,7 +236,7 @@
 	{#each spaceNodes as sp (sp.dir)}
 		<section>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="head" class:drop-into={isOverDir(sp.dir)} title={sp.hint} ondragover={(e) => overDir(e, sp.dir)} ondrop={(e) => dropOnDir(e, sp.dir)}>
+			<div class="head" class:drop-into={isOverDir(sp.dir)} data-dir={sp.dir} title={sp.hint} ondragover={(e) => overDir(e, sp.dir)} ondrop={(e) => dropOnDir(e, sp.dir)}>
 				<span class="space">{sp.label}</span>
 				<button class="add-doc" title="New document in {sp.label}" onclick={() => onNew(sp.dir + '/')}>+</button>
 			</div>
@@ -162,12 +256,13 @@
 	{#if other.files.length || other.folders.length || dragging}
 		<section>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="head" class:drop-into={isOverDir('/')} ondragover={(e) => overDir(e, '/')} ondrop={(e) => dropOnDir(e, '/')}><span class="space">Other</span>
+			<div class="head" class:drop-into={isOverDir('/')} data-dir="/" ondragover={(e) => overDir(e, '/')} ondrop={(e) => dropOnDir(e, '/')}><span class="space">Other</span>
 				<button class="add-doc" title="New document" onclick={() => onNew('')}>+</button></div>
 			{@render folder(other, 0)}
 		</section>
 	{/if}
 </nav>
+{#if ghost}<div class="ghost small" style="left:{ghost.x}px;top:{ghost.y}px" aria-hidden="true">{ghost.label}</div>{/if}
 
 <style>
 	.tree { padding: 0.5rem 0.4rem; overflow: auto; background: var(--bg2); border-right: 1px solid var(--line); }
@@ -199,7 +294,8 @@
 	.run.partial, .run.blocked { color: var(--warn); }
 	button.fold { border: 0; background: none; padding: 0.15rem 0.9rem; font-size: 0.78rem; text-align: left; }
 	a.uncovered { display: block; padding: 0.1rem 1.4rem; font-size: 0.8rem; }
-	.row.file { cursor: grab; }
+	.row.file { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+	.ghost { position: fixed; z-index: 40; transform: translate(-50%, -140%); pointer-events: none; padding: 0.25rem 0.6rem; border-radius: var(--radius); background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); white-space: nowrap; }
 	.row.dragging { opacity: 0.4; }
 	.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 	.row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }

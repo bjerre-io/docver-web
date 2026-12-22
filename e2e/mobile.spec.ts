@@ -1,6 +1,36 @@
 // Phone and tablet layouts: nothing scrolls sideways, and what the wide layout shows in
 // columns is reachable from drawers. Same backend as editor.spec.ts.
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const dev = JSON.parse(readFileSync(process.env.DEV_JSON!, 'utf8'));
+async function api(method: string, path: string, body?: unknown) {
+	const r = await fetch(dev.api + '/v1' + path, {
+		method,
+		headers: { authorization: `Bearer ${dev.dan}`, 'content-type': 'application/json' },
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+	const text = await r.text();
+	return { status: r.status, body: text ? JSON.parse(text) : null };
+}
+
+/** A finger: press on `from`, hold, slide to (x, y) of `to` and lift (Chromium's real touch input). */
+async function longPressDrag(page: Page, from: Locator, to: Locator, at: { x: number; y: number }) {
+	const cdp = await page.context().newCDPSession(page);
+	const a = (await from.boundingBox())!;
+	const b = (await to.boundingBox())!;
+	const start = { x: a.x + 40, y: a.y + a.height / 2 };
+	const end = { x: b.x + at.x, y: b.y + at.y };
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+	await page.waitForTimeout(600);
+	for (let i = 1; i <= 8; i++) {
+		const p = { x: start.x + ((end.x - start.x) * i) / 8, y: start.y + ((end.y - start.y) * i) / 8 };
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [p] });
+		await page.waitForTimeout(30);
+	}
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await cdp.detach();
+}
 
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -50,6 +80,47 @@ test.describe('phone', () => {
 		await expect(page).toHaveURL(/spec\/requirements\.md/);
 		await expect(page.getByRole('navigation', { name: 'Documents' })).toBeHidden();
 		await noSideScroll(page);
+	});
+
+	test('drag to organize by touch: long press, slide, lift', async ({ page }) => {
+		const tree = await api('GET', '/sets/library/tree?ref=main');
+		await api('POST', '/sets/library/commits', {
+			branch: 'main',
+			base_commit: tree.body.commit,
+			message: 'Two to drag by touch',
+			changes: [
+				{ op: 'put', path: 'spec/tt-one.md', content: '# Touch one\n' },
+				{ op: 'put', path: 'spec/tt-two.md', content: '# Touch two\n' }
+			]
+		});
+		await page.goto('/s/library/edit/spec/design.md');
+		await page.waitForLoadState('networkidle');
+		const nav = page.getByRole('navigation', { name: 'Documents' });
+		const row = (p: string) => nav.locator(`.row.file[data-file="${p}"]`);
+		// Opens the drawer if it's closed, and waits until it has slid in.
+		const openTree = async () => {
+			if (!(await nav.isVisible())) await page.getByRole('button', { name: 'Documents', exact: true }).click();
+			await expect.poll(async () => (await nav.boundingBox())?.x).toBe(0);
+		};
+		await openTree();
+		await expect(row('spec/tt-two.md')).toBeVisible();
+
+		// Two onto the top edge of One: before it.
+		await longPressDrag(page, row('spec/tt-two.md'), row('spec/tt-one.md'), { x: 40, y: 3 });
+		await expect
+			.poll(async () => (await api('GET', '/sets/library/files/docver.yaml?ref=main')).body?.content ?? '', { timeout: 15_000 })
+			.toMatch(/tt-two\.md, tt-one\.md/);
+		await expect(page).toHaveURL(/spec\/design\.md/); // lifting the finger opened nothing
+
+		// Two onto the Research heading: moved there.
+		await openTree();
+		await longPressDrag(page, row('spec/tt-two.md'), nav.locator('.head', { hasText: 'Research' }), { x: 30, y: 8 });
+		await expect.poll(async () => (await api('GET', '/sets/library/files/research/tt-two.md?ref=main')).status, { timeout: 15_000 }).toBe(200);
+
+		// A plain tap still opens a document.
+		await openTree();
+		await row('spec/tt-one.md').locator('a').tap();
+		await expect(page).toHaveURL(/spec\/tt-one\.md/);
 	});
 
 	test('read view: contents behind a button', async ({ page }) => {
