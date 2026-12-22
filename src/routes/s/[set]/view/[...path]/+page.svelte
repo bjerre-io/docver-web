@@ -7,6 +7,7 @@
 	import { chip, glyph } from '#lib/beads.js';
 	let { data } = $props();
 	let el: HTMLElement | undefined = $state();
+	let navOpen = $state(false);
 	const set = $derived(data.set.slug);
 	const permalink = $derived(viewURL(set, data.path, data.commit));
 	const isBranch = $derived(data.ref !== 'main' && data.refs.branches.includes(data.ref));
@@ -56,10 +57,12 @@
 		<span class="muted mono" title={data.commit}>{short(data.commit)}</span>
 		<a class="button" href="/s/{set}/history?path={encodeURIComponent(data.path)}&ref={encodeURIComponent(data.ref)}">History</a>
 		{#if editable && data.user?.canWrite}<a class="button" href={editURL(set, data.ref, data.path)}>Edit</a>{/if}
+		<button class="contents-btn" aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}>Contents</button>
 	</div>
 
-	<div style="display:grid;grid-template-columns:200px 1fr;gap:1.5rem;margin-top:1rem">
-		<nav class="small">
+	<div class="viewgrid">
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+		<nav class="small" class:open={navOpen} onclick={(e) => { if ((e.target as HTMLElement).closest('a')) navOpen = false; }}>
 			{#if data.headings.length > 1}
 				<div class="toc">
 					<div class="muted">On this page</div>
@@ -115,6 +118,15 @@
 <style>
 	:global(.bead-chip) { margin-left: 0.6em; font-size: 0.6em; font-weight: normal; color: var(--muted); white-space: nowrap; }
 	:global(.bead-chip.rebase) { color: #cf222e; }
+	.viewgrid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 1.5rem; margin-top: 1rem; }
+	.contents-btn { display: none; }
+	@media (max-width: 760px) {
+		main.page { padding: 0.8rem 0.8rem 4rem; }
+		.viewgrid { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 0.6rem; }
+		.contents-btn { display: inline-flex; }
+		nav:not(.open) { display: none; }
+		nav.open { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 0.6rem 0.8rem; }
+	}
 	.toc { margin-bottom: 1rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
 	.linked { margin-top: 2rem; padding-top: 0.6rem; border-top: 1px solid var(--line); max-width: 820px; }
 	.linked h3 { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; }

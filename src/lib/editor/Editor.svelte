@@ -419,6 +419,12 @@
 
 	// The right panel, and comparing or restoring versions.
 	let tab: 'doc' | 'pending' | 'history' | 'comments' = $state('doc');
+	/** On narrow screens the documents list and the side panel are drawers (only CSS looks at this). */
+	let drawer: 'tree' | 'side' | null = $state(null);
+	function openTab(t: typeof tab) {
+		tab = t;
+		drawer = 'side';
+	}
 
 	// Comments: threads on this document, highlighted where their quote is.
 	const marks = new Compartment();
@@ -800,10 +806,11 @@
 
 <div class="shell">
 	<div class="bar">
+		<button class="tree-btn" aria-label="Documents" aria-expanded={drawer === 'tree'} onclick={() => (drawer = drawer === 'tree' ? null : 'tree')}>☰</button>
 		<a class="set" href="/s/{set.slug}">{set.title}</a>
 		<span class="muted">/</span>
-		<b>{titles[path] ?? path}</b>
-		{#if titles[path]}<span class="muted small mono">{path}</span>{/if}
+		<b class="title">{titles[path] ?? path}</b>
+		{#if titles[path]}<span class="muted small mono path">{path}</span>{/if}
 		{#if branch !== 'main'}<span class="badge pqa" title="Edits here go to this branch, not to the live documents">branch {branch}</span>{/if}
 		{#if deleted}<span class="badge changes_requested">deleted</span>{/if}
 		<span class="small status {status}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
@@ -822,12 +829,12 @@
 			<button class:on={formatted} onclick={() => setFormatted(true)}>Formatted</button>
 			<button class:on={!formatted} onclick={() => setFormatted(false)}>Markdown</button>
 		</div>
-		<button class:on={mode === 'split'} onclick={() => setMode(mode === 'split' ? 'source' : 'split')} title="Mod-Shift-p: the rendered page beside the editor">Side by side</button>
-		<button class="pill" class:dirty={myDrafts.length > 0} onclick={() => (tab = 'pending')} title="What isn't committed yet">
+		<button class="split-btn" class:on={mode === 'split'} onclick={() => setMode(mode === 'split' ? 'source' : 'split')} title="Mod-Shift-p: the rendered page beside the editor">Side by side</button>
+		<button class="pill" class:dirty={myDrafts.length > 0} onclick={() => openTab('pending')} title="What isn't committed yet">
 			{branch === 'main' ? 'Live' : branch} · {myDrafts.length ? `${myDrafts.length} uncommitted` : 'all committed'}</button>
 		<button class:primary={myDrafts.length > 0} disabled={!myDrafts.length && !hasDraft} onclick={() => (committing = true)}
 			title="Mod-s. Uncommitted edits commit themselves after 10 quiet minutes.">Commit…</button>
-		<button onclick={() => (tab = 'history')} class:on={tab === 'history'}>History</button>
+		<button class="history-btn" onclick={() => openTab('history')} class:on={tab === 'history'}>History</button>
 		<details class="versions">
 			<summary class="button">More</summary>
 			<div class="menu small">
@@ -839,6 +846,8 @@
 				{#if hasDraft}<button onclick={discard}>Discard my uncommitted edits</button>{/if}
 			</div>
 		</details>
+		<button class="panel-btn" aria-expanded={drawer === 'side'} onclick={() => (drawer = drawer === 'side' ? null : 'side')}
+			title="Outline, uncommitted edits, history and comments">Panel{openCount ? ` · ${openCount}` : ''}</button>
 	</div>
 
 	{#if running}
@@ -890,9 +899,11 @@
 	{/if}
 
 	<div class="body" class:split={mode === 'split'}>
+		<div class="tree-wrap" class:open={drawer === 'tree'}>
 		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} onDrop={dropDoc}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
+		</div>
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
 		{#if viewing}
 			<div class="version">
@@ -913,7 +924,8 @@
 				<Doc {html} bind:el={docEl} />
 			</div>
 		{/if}
-		<aside class="side" aria-label="About this document">
+		{#if drawer}<button class="scrim for-{drawer}" aria-label="Close" onclick={() => (drawer = null)}></button>{/if}
+		<aside class="side" class:open={drawer === 'side'} aria-label="About this document">
 			<div class="tabs small" role="tablist">
 				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')} title="Outline and links">Outline</button>
 				<button role="tab" aria-selected={tab === 'pending'} class:on={tab === 'pending'} onclick={() => (tab = 'pending')}>Uncommitted{myDrafts.length ? ` (${myDrafts.length})` : ''}</button>
@@ -921,7 +933,7 @@
 				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
 			</div>
 			{#if tab === 'doc'}
-				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={toLine} />
+				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'pending'}
 				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
 					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />
@@ -941,7 +953,7 @@
 </div>
 
 <style>
-	.shell { display: flex; flex-direction: column; height: calc(100vh - 46px); }
+	.shell { display: flex; flex-direction: column; height: calc(100vh - 46px); height: calc(100dvh - 46px); }
 	.bar { display: flex; gap: 0.6rem; align-items: center; padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 	.bar.notice { border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
 	.status.saved { color: var(--ok); }
@@ -958,7 +970,9 @@
 	   0-width column for it would catch the visible one. */
 	.body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; min-height: 0; }
 	.body.split { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 320px; }
-	@media (max-width: 1100px) { .body { grid-template-columns: 200px minmax(0, 1fr); } .body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); } .body .side { display: none; } }
+	/* The wrapper takes no grid cell on wide screens; on phones it is the drawer. */
+	.tree-wrap { display: contents; }
+	.tree-btn, .panel-btn, .scrim { display: none; }
 	.editor { min-height: 0; min-width: 0; overflow: hidden; }
 	.editor :global(.cm-content) { max-width: 820px; margin: 0 auto; padding: 1.2rem 1.6rem 40vh; }
 	.body.split .editor { border-right: 1px solid var(--line); }
@@ -993,4 +1007,40 @@
 	.versions .menu a:hover, .versions .menu button:hover { background: var(--bg2); }
 	.editor :global(.cm-editor) { height: 100%; }
 	.preview-pane { overflow: auto; padding: 1rem 1.4rem 40vh; min-height: 0; min-width: 0; }
+
+	/* Tablets: the side panel is a drawer from the right. */
+	@media (max-width: 1100px) {
+		.body { grid-template-columns: 200px minmax(0, 1fr); }
+		.body.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); }
+		.panel-btn { display: inline-flex; }
+		.history-btn { display: none; }
+		.side {
+			position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: min(360px, 90vw);
+			transform: translateX(100%); visibility: hidden; transition: transform 0.18s ease, visibility 0.18s;
+		}
+		.side.open { transform: none; visibility: visible; box-shadow: -6px 0 24px rgba(0, 0, 0, 0.18); }
+		.scrim { display: block; position: fixed; inset: 0; z-index: 25; padding: 0; border: 0; border-radius: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.3); cursor: default; }
+		.scrim.for-tree { display: none; }
+	}
+	/* Phones: one column. The documents list is a drawer from the left; side by side is off. */
+	@media (max-width: 760px) {
+		.body, .body.split { grid-template-columns: minmax(0, 1fr); }
+		.preview-pane, .split-btn, .path, .pill { display: none; }
+		.body.split .editor { border-right: 0; }
+		.tree-btn { display: inline-flex; padding: 0.2rem 0.55rem; }
+		.tree-wrap {
+			display: block; position: fixed; top: 0; left: 0; bottom: 0; z-index: 30; width: min(300px, 86vw);
+			transform: translateX(-100%); visibility: hidden; transition: transform 0.18s ease, visibility 0.18s;
+		}
+		.tree-wrap.open { transform: none; visibility: visible; box-shadow: 6px 0 24px rgba(0, 0, 0, 0.18); }
+		.tree-wrap > :global(.tree) { height: 100%; }
+		.scrim.for-tree { display: block; }
+		.bar { gap: 0.4rem; padding: 0.35rem 0.5rem; }
+		.bar .title { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.bar button, .bar :global(.button), .bar select { padding: 0.2rem 0.5rem; font-size: 0.9rem; }
+		.editor :global(.cm-content) { padding: 0.8rem 0.9rem 40vh; }
+		.vdoc { padding: 0.6rem 0.5rem 40vh; }
+		.vdoc :global(.doc) { padding: 0.8rem 0.9rem; }
+		.versions .menu { min-width: min(260px, 90vw); }
+	}
 </style>

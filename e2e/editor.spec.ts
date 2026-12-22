@@ -505,6 +505,7 @@ test('copy as reference: a heading in the outline, the document in the read view
 
 	// The read view pins a tag and takes the #heading from the address.
 	await page.goto('/s/demo/view/spec/design.md?ref=accepted/1#decisions');
+	await page.waitForLoadState('networkidle'); // hydrated: the button works
 	await page.getByRole('button', { name: 'Copy reference' }).click();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docver:demo/spec/design.md@accepted/1#decisions');
 });
