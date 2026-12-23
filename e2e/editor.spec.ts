@@ -845,3 +845,92 @@ test('writing beads: drag a card to claim and close it, edit priority and assign
 	await expect(page.getByRole('status')).toHaveText('tr-docs no longer blocks tr-ship');
 	await expect(edgesNow).toHaveCount(before);
 });
+
+// Live updates (docver changes/live-updates.md, Tests): the page follows the set's
+// change signal. In `vite dev` the poll interval is shortened to 1 s for these tests
+// (window.__docverLivePoll); production asks every 12 s.
+test.describe('live updates', () => {
+	test.beforeEach(async ({ page }) => {
+		await page.addInitScript(() => ((window as unknown as { __docverLivePoll: number }).__docverLivePoll = 1000));
+	});
+	const doc = 'research/live-one.md';
+	/** Commits one file as someone else through the API, like an agent through the MCP would. */
+	async function commitAs(token: string, path: string, content: string, message: string) {
+		const f = await api(token, 'GET', `/sets/library/files/${path}?ref=main`);
+		const tree = await api(token, 'GET', '/sets/library/tree?ref=main');
+		const c = await api(token, 'POST', '/sets/library/commits', {
+			branch: 'main',
+			base_commit: tree.body.commit,
+			message,
+			changes: [{ op: 'put', path, content, ...(f.status === 200 ? { blob_sha: f.body.blob_sha } : {}) }]
+		});
+		expect(c.status).toBe(201);
+		return f.status === 200 ? (f.body.content as string) : '';
+	}
+
+	test('an open document without edits takes a commit made elsewhere in place, with a note; a new document shows in the tree', async ({ page }) => {
+		await commitAs(dev.eve, doc, '# Live one\n\nFirst text.\n', 'Live one');
+		await page.goto(`/s/library/edit/${doc}`);
+		await expect(page.locator('.cm-content')).toContainText('First text.');
+		await expect(status(page)).toHaveText('Saved');
+		await commitAs(dev.eve, doc, '# Live one\n\nFirst text.\n\nEve added this.\n', 'Eve adds a line');
+		await expect(page.locator('.cm-content')).toContainText('Eve added this.', { timeout: 15_000 });
+		const note = page.locator('.live-updated');
+		await expect(note).toContainText('Updated by eve via web');
+		await expect(note.getByRole('link', { name: 'What changed' })).toHaveAttribute('href', /\/s\/library\/compare\?base=[0-9a-f]{40}&head=[0-9a-f]{40}$/);
+		// Taken in, not edited: no draft.
+		await expect(status(page)).toHaveText('Saved');
+		const d = await api(dev.dan, 'GET', '/sets/library/drafts?branch=main');
+		expect(d.body.mine.map((x: { path: string }) => x.path)).not.toContain(doc);
+		await note.getByRole('button', { name: 'Dismiss' }).click();
+		await expect(note).toHaveCount(0);
+
+		// A document someone else adds appears in the tree.
+		await commitAs(dev.eve, 'research/live-two.md', '# Live two\n', 'Live two');
+		await expect(page.locator('[data-file="research/live-two.md"]')).toBeVisible({ timeout: 15_000 });
+	});
+
+	test('an open document with edits opens the merge as soon as a commit comes in', async ({ page }) => {
+		await page.goto(`/s/library/edit/${doc}`);
+		await expect(page.locator('.cm-content')).toContainText('Eve added this.');
+		await typeAtEnd(page, '\nDan types here.\n');
+		await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 15_000 });
+		const was = await commitAs(dev.eve, doc, '# Live one\n\nFirst text.\n\nEve added this.\n\nEve again.\n', 'Eve again');
+		expect(was).toContain('Eve added this.');
+		await expect(page.getByText('This file changed since')).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator('.cm-content')).toContainText('Dan types here.'); // my text stays
+		// Leave nothing behind.
+		await api(dev.dan, 'DELETE', `/sets/library/drafts/file?branch=main&path=${encodeURIComponent(doc)}`);
+	});
+
+	test('the read view offers a newer version and changes the text only on click', async ({ page }) => {
+		await page.goto(`/s/library/view/${doc}`);
+		await page.waitForLoadState('networkidle');
+		await expect(page.locator('.doc')).toContainText('Eve again.');
+		await commitAs(dev.eve, doc, '# Live one\n\nFirst text.\n\nEve added this.\n\nEve again.\n\nRead view news.\n', 'News');
+		await expect(page.getByText('A newer version is in.')).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator('.doc')).not.toContainText('Read view news.');
+		await page.getByRole('button', { name: 'Show it' }).click();
+		await expect(page.locator('.doc')).toContainText('Read view news.');
+		await expect(page.getByText('A newer version is in.')).toHaveCount(0);
+	});
+
+	test('a bead closed by someone else moves to Closed on an open board', async ({ page }) => {
+		// Eve closes one through docver's bead gateway (as bd would): tr-ship, or tr-parse
+		// when this runs alone (tr-parse blocks tr-ship until the bead-writing test closes it).
+		const ps = await api(dev.eve, 'GET', '/beads/prefixes');
+		const db = encodeURIComponent(ps.body.prefixes.find((p: { prefix: string }) => p.prefix === 'tr').database);
+		const parse = await api(dev.eve, 'GET', `/beads/${db}/tr-parse`);
+		const [id, title] = parse.body.status === 'closed' ? ['tr-ship', 'Ship it'] : ['tr-parse', 'Parse the input'];
+		await page.goto('/s/tracker/board');
+		await page.waitForLoadState('networkidle');
+		const board = page.locator('.board');
+		const cell = (col: string) => board.getByLabel(`No epic: ${col}`, { exact: true });
+		await expect(board.locator('.card', { hasText: title })).toBeVisible();
+		await expect(cell('Closed')).not.toContainText(title);
+		const r = await api(dev.eve, 'POST', `/beads/${db}/${id}/close`, { reason: 'closed by eve' });
+		expect(r.status).toBeLessThan(300);
+		await expect(cell('Closed')).toContainText(title, { timeout: 15_000 });
+		await expect(cell('Closed').locator('.card', { hasText: title })).toContainText('closed by eve');
+	});
+});

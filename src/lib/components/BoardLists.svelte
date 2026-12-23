@@ -11,6 +11,8 @@
 	import { BOARD_COLUMNS, boardColumns, glyph, driftText, needsRebase, type Bead, type BeadFilter, type BoardColumn, type Lane } from '../beads.js';
 	import { columnMove, moveText, runMove, type Move } from '../beadActions.js';
 	import { touchDrag } from '../touchDrag.js';
+	import { movedCards } from '../liveEvents.js';
+	import { untrack } from 'svelte';
 	interface Props {
 		beads: Bead[]; // all of them, before the filters (for the counts)
 		filter: BeadFilter;
@@ -34,6 +36,19 @@
 
 	// Moving cards between columns.
 	const keyOf = (b: Bead) => b.database + '\n' + b.id;
+	// A card that changed column (here or elsewhere: live updates) is highlighted for a
+	// moment, so a reloaded board doesn't just jump (docver changes/live-updates.md, 4).
+	const moved = new SvelteSet<string>();
+	let lastCols = new Map<string, string>();
+	$effect(() => {
+		const now = new Map<string, string>();
+		for (const c of BOARD_COLUMNS) for (const b of cols[c.id]) now.set(keyOf(b), c.id);
+		const keys = movedCards(lastCols, now);
+		lastCols = now;
+		if (!keys.length) return;
+		untrack(() => keys.forEach((k) => moved.add(k)));
+		setTimeout(() => keys.forEach((k) => moved.delete(k)), 2500);
+	});
 	const byKey = $derived(new Map(beads.map((b) => [keyOf(b), b])));
 	let dragging: string | null = $state(null);
 	let over: BoardColumn | null = $state(null);
@@ -134,7 +149,7 @@
 						ondragleave={() => { if (over === c.id) over = null; }}
 						ondrop={(e) => { e.preventDefault(); drop(dragging, c.id); }}>
 						{#each l.cols[c.id] as b (b.database + b.id)}
-							<div class={['card', b.status, { open: open === b.id, dragging: dragging === keyOf(b), busy: busy === keyOf(b) }]}
+							<div class={['card', b.status, { open: open === b.id, dragging: dragging === keyOf(b), busy: busy === keyOf(b), moved: moved.has(keyOf(b)) }]}
 								data-card={keyOf(b)} draggable={canWrite && !busy}
 								ondragstart={(e) => { dragging = keyOf(b); e.dataTransfer?.setData('text/plain', b.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
 								ondragend={() => (dragging = over = null)}>
@@ -193,6 +208,8 @@
 	.card.closed { opacity: 0.65; }
 	.card[draggable='true'] { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 	.card.dragging, .card.busy { opacity: 0.4; }
+	.card.moved { animation: moved 2.5s ease-out; }
+	@keyframes moved { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
 	.cell.drop-into { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--radius); min-height: 3rem; }
 	.status { margin-bottom: 0.5rem; color: var(--muted); }
 	.status.bad { color: #cf222e; }

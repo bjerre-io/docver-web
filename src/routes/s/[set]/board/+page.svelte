@@ -6,6 +6,8 @@
 	// open bead are in the URL (`pview`, `plane`, the Beads tab's `b*`, `bead`).
 	import { page } from '$app/state';
 	import { replaceState, invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { follow } from '#lib/live.svelte.js';
 	import BoardLists from '#lib/components/BoardLists.svelte';
 	import BeadView from '#lib/components/BeadView.svelte';
 	import { editURL } from '#lib/format.js';
@@ -19,6 +21,17 @@
 	// docs-write: cards move, beads can be claimed and closed, edges drawn (the bead gateway).
 	const canWrite = $derived(!!(data.user as { canWrite?: boolean } | null)?.canWrite);
 	const reload = () => invalidateAll();
+	// Live updates (docver changes/live-updates.md, 4): beads changed by anyone reload the
+	// board (a card that changed column is highlighted), the graph and the bead open
+	// beside it in place; a commit to main can change the lanes' titles.
+	let beadTick = $state(0);
+	onMount(() =>
+		follow(data.set.slug, (b) => {
+			const beads = b.reset || b.events.some((e) => e.kind === 'beads');
+			if (beads) beadTick++;
+			if (beads || b.events.some((e) => e.kind === 'commit' && e.branch === 'main')) invalidateAll();
+		})
+	);
 
 	type View = 'lists' | 'graph' | 'epics' | 'gaps';
 	const q0 = page.url.searchParams;
@@ -112,7 +125,7 @@
 				{#await import('#lib/editor/graph/ProjectGraph.svelte')}
 					<p class="muted small" style="padding:1rem">Loading the graph…</p>
 				{:then m}
-					<m.default load={loadGraph} {filter} open={openId} onOpen={openBead} {canWrite} onChanged={reload} />
+					<m.default load={loadGraph} refresh={beadTick} {filter} open={openId} onOpen={openBead} {canWrite} onChanged={reload} />
 				{/await}
 			{:else if view === 'epics'}
 				<div class="pad">
@@ -167,7 +180,7 @@
 		{#if openBeadRow}
 			<aside class="side" aria-label="Bead">
 				{#key openBeadRow.database + openBeadRow.id}
-					<BeadView database={openBeadRow.database} id={openBeadRow.id} {set} {load} {canWrite} onChanged={reload}
+					<BeadView database={openBeadRow.database} id={openBeadRow.id} {set} {load} {canWrite} onChanged={reload} refresh={beadTick}
 						onOpen={(_db, id) => openBead({ id })} onBack={() => openBead(null)} />
 				{/key}
 			</aside>

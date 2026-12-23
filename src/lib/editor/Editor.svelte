@@ -23,7 +23,9 @@
 	import Comments from './Comments.svelte';
 	import { commentMarks, plainQuote, locate } from './comments.js';
 	import { ORDER_FILE, readOrder, writeOrder, drop, dirOf, nameOf, type Order } from '../order.js';
-	import { extensions } from './setup.js';
+	import { extensions, remoteChange } from './setup.js';
+	import { follow, liveStatus, type LiveBatch } from '../live.svelte.js';
+	import { editorMeaning, movedTo, viaLabel, minimalChange, type SetEvent } from '../liveEvents.js';
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
@@ -112,7 +114,10 @@
 	let html = $state('');
 	let headings: { level: number; text: string; slug: string; line: number }[] = $state([]);
 	let renderTimer: ReturnType<typeof setTimeout>;
-	const allPaths = () => Array.from(new Set([...props.paths, ...myDrafts, path]));
+	// The branch's files: from the page load (again after invalidateAll: organizing, moving),
+	// and from live updates in between (a document added or moved by someone else).
+	let treePaths: string[] = $derived(props.paths);
+	const allPaths = () => Array.from(new Set([...treePaths, ...myDrafts, path]));
 	function rerender() {
 		const r = render(text, { paths: allPaths(), path, link: (p, h) => editURL(set.slug, branch, p) + (h ? '#' + h : '') });
 		html = r.html;
@@ -235,6 +240,7 @@
 
 	function changed(t: string) {
 		text = t;
+		updated = null; // the note stays until dismissed or the next edit
 		writeBuffer(set.slug, branch, path, { text: t, base_commit: base.commit, base_blob_sha: base.blob, version, at: Date.now() });
 		queued++;
 		if (status === 'saved' || status === 'saving') status = 'unsaved';
@@ -386,6 +392,22 @@
 	async function commit() {
 		await commitPaths(null, commitMsg.trim());
 	}
+	// Commits this tab makes: their events are already on screen (live updates). An event
+	// arriving while a commit is on its way waits until its head is known.
+	const myHeads = new Set<string>();
+	let committingNow = 0;
+	let deferred: SetEvent[] = [];
+	async function commitNow(msg: string, paths?: string[]) {
+		committingNow++;
+		try {
+			const r = await client.commit(msg, paths);
+			myHeads.add(r.commit);
+			return r;
+		} finally {
+			committingNow--;
+			if (!committingNow && deferred.length) onLive({ events: deferred.splice(0), reset: false });
+		}
+	}
 	/** Commits my drafts on this branch: all of them, or the paths picked. */
 	// Where work stands: a change's stage, a QA run. Both edit this document's text
 	// and commit it at once, so the stage and the run are in git with the document.
@@ -423,7 +445,7 @@
 		if (status !== 'saved') return;
 		const which = paths ?? myDrafts;
 		try {
-			const r = await client.commit(msg || `Edit ${which.join(', ') || path}`, paths ?? undefined);
+			const r = await commitNow(msg || `Edit ${which.join(', ') || path}`, paths ?? undefined);
 			commitMsg = '';
 			committedNote = `Committed ${short(r.commit)}: ${r.committed.join(', ') || 'nothing new'}`;
 			setTimeout(() => (committedNote = ''), 6000);
@@ -651,7 +673,12 @@
 		const list = plan.moves.map((m) => `${m.from}  →  ${m.to}`).join('\n');
 		if (!confirm(`Move these documents into the spaces, as one commit?\n\n${list}\n\nLinks keep working.`)) return;
 		try {
-			await client.organize(plan.commit);
+			committingNow++;
+			try {
+				myHeads.add((await client.organize(plan.commit)).commit);
+			} finally {
+				committingNow--;
+			}
 			const moved = plan.moves.find((m) => m.from === path);
 			goto(moved ? editURL(set.slug, branch, moved.to) : location.href, { invalidateAll: true });
 		} catch (e) {
@@ -682,7 +709,7 @@
 				}
 			}
 		}
-		if (paths.length) await client.commit(msg, paths);
+		if (paths.length) await commitNow(msg, paths);
 	}
 	/** Moves a document (with the new sidebar order, if given) in one commit. */
 	async function moveTo(from: string, to: string, orderYAML?: string) {
@@ -736,7 +763,7 @@
 			const f = await client.fileAt(p);
 			if (f) {
 				await client.saveDraft(p, null, draft?.base_commit ?? d.head, draft?.base_blob_sha ?? f.blob_sha, draft?.version ?? 0);
-				await client.commit(`Delete ${p}`, [p]);
+				await commitNow(`Delete ${p}`, [p]);
 			} else if (draft) await client.discard(p);
 			clearBuffer(set.slug, branch, p);
 			goto(p === path ? editURL(set.slug, branch) : location.href, { invalidateAll: true });
@@ -822,7 +849,116 @@
 		}
 	}
 
-	let poll: ReturnType<typeof setInterval>;
+	// Live updates (docver changes/live-updates.md, 4. What each page does with an event).
+	const me = (page.data.user as any)?.username ?? '';
+	const liveState = liveStatus(set.slug);
+	/** The open document changed on the branch with no edits here: who, how, and the compare link. */
+	let updated: { author: string; via: string; at: string; from: string; to: string } | null = $state(null);
+	/** The open document was deleted or moved on the branch. */
+	let gone: { to: string | null; author: string } | null = $state(null);
+	let fresh: string[] = $state([]); // documents just added by someone else, highlighted in the tree
+	let freshTimer: ReturnType<typeof setTimeout>;
+	let newThreads = $state(0); // threads opened by others on this document, until the Comments tab is seen
+	let beadTick = $state(0); // the graph, the Beads tab and the bead view reload in place
+	const localEdits = () => hasDraft || text !== saved || status !== 'saved';
+
+	function onLive(b: LiveBatch) {
+		if (committingNow) {
+			deferred.push(...b.events);
+			if (!b.reset) return;
+		}
+		if (b.reset) {
+			// Too far behind to apply events: load what the page shows again.
+			reloadTree([]);
+			loadLibrary();
+			loadThreads();
+			checkStatus();
+			liveBeads();
+			openChanged(null);
+			return;
+		}
+		const m = editorMeaning(b.events, { branch, path, mine: myHeads, me });
+		if (m.open) openChanged(m.open);
+		if (m.tree) reloadTree([...m.touched]).then(() => loadLibrary());
+		if (m.beads) liveBeads();
+		if (m.comments) liveComments(m.commentsHere);
+		if (m.drafts) checkStatus();
+	}
+	async function reloadTree(touched: string[]) {
+		const t = await client.tree().catch(() => null);
+		if (!t) return;
+		const before = treePaths;
+		treePaths = t.files.map((f) => f.path);
+		const added = treePaths.filter((p) => !before.includes(p) && touched.includes(p));
+		if (added.length) {
+			fresh = added;
+			clearTimeout(freshTimer);
+			freshTimer = setTimeout(() => (fresh = []), 4000);
+		}
+	}
+	function liveBeads() {
+		setBeadsP = null;
+		beadTick++;
+		loadBeads();
+	}
+	async function liveComments(here: boolean) {
+		const had = new Set(threads.map((t) => t.id));
+		await loadThreads();
+		if (here && tab !== 'comments') newThreads += threads.filter((t) => !had.has(t.id) && t.author !== me).length;
+	}
+	$effect(() => {
+		if (tab === 'comments') newThreads = 0;
+	});
+	/** The open document changed on the branch (e), or may have (null, after a reset). */
+	async function openChanged(e: SetEvent | null) {
+		if (deleted) return;
+		const before = treePaths;
+		const f = await client.fileAt(path).catch(() => undefined);
+		if (f === undefined) return; // offline: the next event tries again
+		if (!f) {
+			if (isNew && !e) return;
+			if (!e) return;
+			const t = await client.tree().catch(() => null);
+			gone = { to: t ? movedTo(e, path, before, t.files.map((x) => x.path)) : null, author: e.author };
+			return;
+		}
+		gone = null;
+		if (f.blob_sha === base.blob) return; // what I have (a replayed event, or my own commit)
+		if (status === 'conflict') {
+			// Merging already: merge against the newest text.
+			await startMerge();
+			return;
+		}
+		if (localEdits()) {
+			// My edits meet theirs now, not at the next save.
+			stopDiff();
+			await startMerge();
+			return;
+		}
+		const from = base.commit;
+		base = { commit: f.commit, blob: f.blob_sha };
+		saved = f.content;
+		applyRemote(f.content);
+		updated = { author: e?.author ?? '', via: e?.via ?? '', at: e?.at ?? new Date().toISOString(), from, to: e?.head || f.commit };
+	}
+	/** Replaces the text in place with the smallest change, so the cursor and the scroll stay. */
+	function applyRemote(t: string) {
+		stopDiff();
+		const c = minimalChange(view.state.doc.toString(), t);
+		if (c) view.dispatch({ changes: c, annotations: remoteChange.of(true) });
+		text = t;
+		clearBuffer(set.slug, branch, path);
+	}
+	/** The document is gone from the branch: keep my text as a new document at this path. */
+	async function keepAsNew() {
+		const t = await client.tree().catch(() => null);
+		gone = null;
+		base = { commit: t?.commit ?? base.commit, blob: '' };
+		saved = '\u0000'; // a save on the new base
+		status = 'unsaved';
+		schedule(0);
+	}
+
 	onMount(() => {
 		view = new EditorView({
 			parent: host,
@@ -860,19 +996,25 @@
 		}
 		if (status === 'unsaved') schedule(0);
 		if (untrack(() => props.draft?.status) === 'conflict') startMerge();
-		poll = setInterval(checkStatus, 30000);
-		return () => view.destroy();
+		// The poller replaces the 30 s drafts check: a drafts event runs it.
+		const unfollow = follow(set.slug, onLive);
+		return () => {
+			unfollow();
+			view.destroy();
+		};
 	});
 	onDestroy(() => {
 		// Opening another document: what isn't saved yet goes now.
 		saveNow();
-		clearInterval(poll);
+		clearTimeout(freshTimer);
 		clearTimeout(saveTimer);
 		clearTimeout(renderTimer);
 	});
 
+	// Two minutes without an answer from the change signal: the offline status shows.
+	const shownStatus = $derived(status === 'saved' && liveState.down ? 'offline' : status);
 	const statusText = $derived(
-		{
+		status === 'saved' && liveState.down ? 'Offline: changes elsewhere show when the connection is back' : {
 			saved: hasDraft ? 'Saved · not committed' : 'Saved',
 			unsaved: 'Unsaved…',
 			saving: 'Saving…',
@@ -897,7 +1039,7 @@
 		{#if titles[path]}<span class="muted small mono path">{path}</span>{/if}
 		{#if branch !== 'main'}<span class="badge pqa" title="Edits here go to this branch, not to the live documents">branch {branch}</span>{/if}
 		{#if deleted}<span class="badge changes_requested">deleted</span>{/if}
-		<span class="small status {status}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
+		<span class="small status {shownStatus}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
 		{#if isChangeDoc && docBeads}
 			{@const p = docProgress(docBeads.beads)}
 			{#if p.total}<a class="small beads-progress" href="/s/{set.slug}/board?pdoc={encodeURIComponent(path)}" title="This change's beads on the project board">{p.closed}/{p.total} beads</a>{/if}
@@ -942,7 +1084,7 @@
 			</div>
 		</details>
 		<button class="panel-btn" aria-expanded={drawer === 'side'} onclick={() => (drawer = drawer === 'side' ? null : 'side')}
-			title="Outline, uncommitted edits, history and comments">Panel{openCount ? ` · ${openCount}` : ''}</button>
+			title="Outline, uncommitted edits, history and comments">Panel{openCount ? ` · ${openCount}` : ''}{#if newThreads}<span class="new-count" title="New comment threads">{newThreads} new</span>{/if}</button>
 	</div>
 
 	{#if running}
@@ -985,6 +1127,20 @@
 	{:else if message}
 		<div class="bar notice small {status === 'error' ? 'bad' : ''}">{message}</div>
 	{/if}
+	{#if gone}
+		<div class="bar notice warn small live-gone" role="status">
+			<span>{gone.author || 'Someone'} {gone.to ? `moved this document to ${gone.to}` : `deleted this document${branch !== 'main' ? ' on ' + branch : ''}`}.</span>
+			{#if gone.to}<a class="button" href={editURL(set.slug, branch, gone.to)}>Open {gone.to}</a>{/if}
+			<button onclick={keepAsNew}>Keep my text as a new document</button>
+		</div>
+	{:else if updated}
+		<div class="bar notice small live-updated" role="status">
+			<span>Updated by <b>{updated.author || 'someone'}</b> via {viaLabel(updated.via)} · {ago(updated.at)} ·
+				<a href="/s/{set.slug}/compare?base={encodeURIComponent(updated.from)}&head={encodeURIComponent(updated.to)}">What changed</a></span>
+			<span class="spacer"></span>
+			<button class="dismiss" aria-label="Dismiss" onclick={() => (updated = null)}>×</button>
+		</div>
+	{/if}
 	{#if diffing}
 		<div class="bar notice small">Showing what changed since {diffing}. Accept keeps an edit, Reject undoes it.
 			<button onclick={stopDiff}>Done</button></div>
@@ -995,7 +1151,7 @@
 
 	<div class="body" class:split={mode === 'split' && !boardOn} class:full={boardOn && fullWidth}>
 		<div class="tree-wrap" class:open={drawer === 'tree'}>
-		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} onDrop={dropDoc} query={docView === 'board' ? 'view=board' : ''}
+		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} {fresh} onDrop={dropDoc} query={docView === 'board' ? 'view=board' : ''}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		</div>
@@ -1012,7 +1168,7 @@
 					{#await loadGraph()}
 						<p class="muted small" style="padding:1rem">Loading the graph…</p>
 					{:then m}
-						{#key graphVersion}<m.default load={() => client.beadGraph(path)} filter={beadFilter} open={openBead?.id ?? null} canWrite={canWriteBeads}
+						{#key graphVersion}<m.default load={() => client.beadGraph(path)} refresh={beadTick} filter={beadFilter} open={openBead?.id ?? null} canWrite={canWriteBeads}
 							onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }} onChanged={loadBeads} />{/key}
 					{/await}
 				{:else}
@@ -1051,12 +1207,12 @@
 				<button role="tab" aria-selected={tab === 'links'} class:on={tab === 'links'} onclick={() => (tab = 'links')} title="Links to and from this document">Links</button>
 				<button role="tab" aria-selected={tab === 'pending'} class:on={tab === 'pending'} onclick={() => (tab = 'pending')}>Uncommitted{myDrafts.length ? ` (${myDrafts.length})` : ''}</button>
 				<button role="tab" aria-selected={tab === 'history'} class:on={tab === 'history'} onclick={() => (tab = 'history')}>History</button>
-				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
+				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}{#if newThreads}<span class="new-count" title="New comment threads since you looked">{newThreads} new</span>{/if}</button>
 			</div>
 			{#if tab === 'doc'}
 				<Context part="outline" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads' && docBeads}
-				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={loadSetBeads} onFilter={setBeadFilter} canWrite={canWriteBeads} onChanged={beadsChanged}
+				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} refresh={beadTick} filter={beadFilter} loadSet={loadSetBeads} onFilter={setBeadFilter} canWrite={canWriteBeads} onChanged={beadsChanged}
 					open={openBead} loadBead={(db, id) => client.bead(db, id)} onOpen={showBead}
 					onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads'}
@@ -1179,4 +1335,6 @@
 		.versions .menu { min-width: min(260px, 90vw); }
 	}
 	.board-link, .beads-progress { white-space: nowrap; }
+	.new-count { margin-left: 0.3rem; padding: 0 0.35rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.75rem; }
+	.live-updated .dismiss { border: 0; background: none; padding: 0 0.3rem; font-size: 1rem; line-height: 1; }
 </style>

@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { follow } from '#lib/live.svelte.js';
 	import { ago, short, stateLabel, viewURL, editURL } from '#lib/format.js';
 	import DocList from '#lib/components/DocList.svelte';
 	import { byKind, kindLabel } from '#lib/library.js';
@@ -13,6 +16,9 @@
 	let bType = $state(set.kind === 'fix' ? 'fix' : 'feature');
 	const direct = $derived(set.policy?.editing !== 'reviewed');
 	const groups = $derived(byKind(data.library));
+	// Live updates (docver changes/live-updates.md, 4): commits (documents, branches,
+	// stages) reload the lists.
+	onMount(() => follow(data.set.slug, (b) => { if (b.reset || b.events.some((e) => e.kind === 'commit')) invalidateAll(); }));
 </script>
 
 <svelte:head><title>{set.title} · Design docs</title></svelte:head>

@@ -22,14 +22,16 @@
 		onOpen: (b: GraphNode) => void;
 		canWrite?: boolean; // docs-write: blocks edges can be drawn and removed
 		onChanged?: () => void | Promise<void>;
+		refresh?: number; // bumped when beads changed elsewhere (live updates): reload, keeping the view
 	}
-	let { load, filter, open, onOpen, canWrite = false, onChanged }: Props = $props();
+	let { load, filter, open, onOpen, canWrite = false, onChanged, refresh = 0 }: Props = $props();
 
 	const elk = new ELK({ workerFactory: () => new ElkWorker() });
 	$effect(() => () => elk.terminateWorker());
 	let raw = $state(null as BeadGraph | null);
 	let error = $state('');
 	$effect(() => {
+		void refresh;
 		load().then((g) => (raw = g), (e) => (error = String(e?.message ?? e)));
 	});
 	const edits = new GraphEdits(async () => {

@@ -31,8 +31,10 @@
 		/** Beads per document: closed of total, and how many need a rebase. */
 		beads?: Record<string, BeadCounts>;
 		onDrop: (from: string, dir: string, before: string | null, shown: string[]) => void;
+		/** Documents someone else just added (live updates): highlighted for a moment. */
+		fresh?: string[];
 	}
-	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop, meta, uncovered, beads = {}, query = '' }: Props = $props();
+	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop, meta, uncovered, beads = {}, query = '', fresh = [] }: Props = $props();
 	const href = (p: string) => editURL(set, branch, p) + (query ? '?' + query : '');
 	let showClosed = $state(false);
 	const closedCount = $derived(paths.filter((p) => p.startsWith('changes/') && isClosed(meta[p]?.stage)).length);
@@ -146,7 +148,7 @@
 {#snippet folder(n: Node, depth: number)}
 	{#each sorted(n.files).filter((p) => showClosed || !(p.startsWith('changes/') && isClosed(meta[p]?.stage))) as p (p)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="row file" class:cur={p === current} class:dragging={dragging === p} class:drop-before={isOver(p, false)} class:drop-after={isOver(p, true)}
+		<div class="row file" class:cur={p === current} class:fresh={fresh.includes(p)} class:dragging={dragging === p} class:drop-before={isOver(p, false)} class:drop-after={isOver(p, true)}
 			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true" data-file={p}
 			ondragstart={(e) => { dragging = p; e.dataTransfer?.setData('text/plain', p); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
 			ondragend={() => (dragging = over = null)} ondragover={(e) => overFile(e, p)} ondrop={(e) => dropOnFile(e, p)}>
@@ -244,6 +246,9 @@
 	.run.partial, .run.blocked { color: var(--warn); }
 	button.fold { border: 0; background: none; padding: 0.15rem 0.9rem; font-size: 0.78rem; text-align: left; }
 	a.uncovered { display: block; padding: 0.1rem 1.4rem; font-size: 0.8rem; }
+	/* A document someone else just added (docver changes/live-updates.md, 4). */
+	.row.file.fresh { animation: fresh 4s ease-out; }
+	@keyframes fresh { from { background: color-mix(in srgb, var(--accent) 28%, transparent); } to { background: transparent; } }
 	.row.file { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 	.ghost { position: fixed; z-index: 40; transform: translate(-50%, -140%); pointer-events: none; padding: 0.25rem 0.6rem; border-radius: var(--radius); background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); white-space: nowrap; }
 	.row.dragging { opacity: 0.4; }

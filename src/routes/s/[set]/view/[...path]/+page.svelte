@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { follow } from '#lib/live.svelte.js';
+	import { readViewMeaning } from '#lib/liveEvents.js';
 	import Doc from '#lib/components/Doc.svelte';
 	import CopyBar from '#lib/components/CopyBar.svelte';
 	import { short, viewURL, editURL } from '#lib/format.js';
@@ -54,6 +57,24 @@
 		if (!r.ok) throw new Error(`HTTP ${r.status}`);
 		return r.json();
 	}
+	// Live updates (docver changes/live-updates.md, 4. The read view): the text never
+	// changes under the reader; a commit to this document on the branch shown offers the
+	// new version, loaded in place on click. Beads changed elsewhere redraw the chips
+	// (the reload keeps the text: no commit touched it).
+	let newer = $state(false);
+	onMount(() => {
+		if (!data.user) return;
+		return follow(data.set.slug, (b) => {
+			if (!data.refs.branches.includes(data.ref)) return; // a tag or a commit doesn't move
+			const m = readViewMeaning(b.events, data.ref, data.path, data.commit);
+			if (m.newer || b.reset) newer = true;
+			else if (m.beads && !newer) invalidateAll();
+		});
+	});
+	async function showNewer() {
+		await invalidateAll();
+		newer = false;
+	}
 	const editable = $derived(isBranch || (data.ref === 'main' && data.set.policy?.editing !== 'reviewed'));
 </script>
 
@@ -107,6 +128,9 @@
 						<ul>{#each data.problems as p}<li class={p.severity === 'error' ? 'bad' : 'warn'}>line {p.line + 1}: {p.message}</li>{/each}</ul>
 					</details>
 				{/if}
+				{#if newer}
+					<div class="notice small newer" role="status">A newer version is in. <button class="primary" onclick={showNewer}>Show it</button></div>
+				{/if}
 				<Doc html={data.html} bind:el />
 				<BeadPop root={el} find={findBead} section={(slug) => data.beads.filter((b) => b.section === slug)} {loadDetail} onOpen={(b) => goto(`/b/${encodeURIComponent(b.id)}`)} />
 				{#if data.ref === 'main'}
@@ -140,6 +164,7 @@
 	:global(.bead-chip.rebase) { color: #cf222e; }
 	.viewgrid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 1.5rem; margin-top: 1rem; }
 	.contents-btn { display: none; }
+	.newer { display: flex; align-items: center; gap: 0.6rem; margin: 0.6rem 0; }
 	@media (max-width: 760px) {
 		main.page { padding: 0.8rem 0.8rem 4rem; }
 		.viewgrid { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 0.6rem; }

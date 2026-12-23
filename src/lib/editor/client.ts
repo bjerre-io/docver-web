@@ -92,6 +92,10 @@ export function makeClient(set: string, branch: string) {
 			if (path) q.set('path', path);
 			return (await call<{ commits: Commit[] }>('GET', `/sets/${s}/history?${q}`)).body.commits;
 		},
+		/** The branch's files and its head. */
+		async tree() {
+			return (await call<{ commit: string; files: { path: string }[] }>('GET', `/sets/${s}/tree?ref=${b}`)).body;
+		},
 		async organizePlan() {
 			return (await call<{ commit: string; moves: { from: string; to: string }[] }>('GET', `/sets/${s}/organize`)).body;
 		},

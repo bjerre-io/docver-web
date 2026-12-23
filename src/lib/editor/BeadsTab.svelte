@@ -24,8 +24,9 @@
 		canWrite?: boolean; // docs-write: the bead view's actions show
 		onChanged?: () => void | Promise<void>;
 		onOpen: (b: { database: string; id: string } | null) => void;
+		refresh?: number; // bumped when the beads changed elsewhere (live updates): reload in place
 	}
-	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading, open: opened, loadBead, onOpen, canWrite = false, onChanged }: Props = $props();
+	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading, open: opened, loadBead, onOpen, canWrite = false, onChanged, refresh = 0 }: Props = $props();
 
 	let setBeads: DocBeads | null = $state(null);
 	let setError = $state('');
@@ -34,6 +35,14 @@
 			setError = '';
 			loadSet().then((d) => (setBeads = d), (e) => (setError = String(e?.message ?? e)));
 		}
+	});
+	// The set's beads changed elsewhere (docver changes/live-updates.md, 4): reload them
+	// if they're shown, keeping the list until the new one is in.
+	let seen = untrack(() => refresh);
+	$effect(() => {
+		if (refresh === seen) return;
+		seen = refresh;
+		if (untrack(() => filter.scope === 'set' && setBeads)) loadSet().then((d) => (setBeads = d), () => {});
 	});
 	const source = $derived(filter.scope === 'set' ? setBeads : doc);
 	const inScope = $derived(source?.beads ?? []);
@@ -95,7 +104,7 @@
 </script>
 
 {#if opened}
-<BeadView database={opened.database} id={opened.id} {set} {branch} load={loadBead} {canWrite} {onChanged}
+<BeadView database={opened.database} id={opened.id} {set} {branch} load={loadBead} {canWrite} {onChanged} {refresh}
 	onOpen={(database, id) => onOpen({ database, id })} onBack={() => onOpen(null)} />
 {:else}
 <div class="beads-tab small">

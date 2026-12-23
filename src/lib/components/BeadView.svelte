@@ -4,6 +4,7 @@
 	// commands to act on it. With docs-write (canWrite): claim, priority, assignee and
 	// close, through docver's bead gateway as the user (7. Writing). Bead text is
 	// written by agents: plain text only.
+	import { untrack } from 'svelte';
 	import { editURL, ago } from '../format.js';
 	import { claimBead, closeBead, updateBead } from '../beadActions.js';
 	import { glyph, statusText, driftText, depGroups, type BeadDetail } from '../beads.js';
@@ -18,8 +19,9 @@
 		initial?: BeadDetail | null; // already loaded (the /b/<id> page)
 		canWrite?: boolean; // docs-write: the gateway's actions show
 		onChanged?: () => void | Promise<void>; // after an action: the caller reloads its beads
+		refresh?: number; // bumped when beads changed elsewhere (live updates): reload in place
 	}
-	let { database, id, set = '', branch = 'main', load, onOpen, onBack, initial = null, canWrite = false, onChanged }: Props = $props();
+	let { database, id, set = '', branch = 'main', load, onOpen, onBack, initial = null, canWrite = false, onChanged, refresh = 0 }: Props = $props();
 
 	let d = $state(null as BeadDetail | null);
 	let error = $state('');
@@ -35,6 +37,17 @@
 			(x) => { if (bid === id) d = x; },
 			(e) => { if (bid === id) error = String(e?.message ?? e); }
 		);
+	});
+
+	// Beads changed elsewhere (docver changes/live-updates.md, 4): the bead shown reloads
+	// in place, without the "Loading" in between.
+	let seen = untrack(() => refresh);
+	$effect(() => {
+		if (refresh === seen) return;
+		seen = refresh;
+		const cur = untrack(() => d);
+		if (!cur) return;
+		load(cur.database, cur.id).then((x) => { if (x.id === id) d = x; }, () => {});
 	});
 
 	const groups = $derived(d ? depGroups(d) : []);

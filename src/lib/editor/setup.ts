@@ -2,13 +2,16 @@
 // frontmatter, lint as you type (the renderer's checks plus Mermaid syntax).
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, Annotation, type Extension } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 import { render } from '../render/index.js';
 import { parseError } from '../mermaid.js';
+
+/** Marks a transaction that brings in text committed elsewhere (docver changes/live-updates.md, 4). */
+export const remoteChange = Annotation.define<boolean>();
 
 export const DOC_TYPES: Record<string, string[]> = {
 	project: ['overview', 'requirements', 'design', 'test-plan', 'verification'],
@@ -116,7 +119,8 @@ export function extensions(h: Hooks): Extension[] {
 		lint(h),
 		EditorState.languageData.of(() => [{ autocomplete: completions(h) }]),
 		EditorView.updateListener.of((u) => {
-			if (u.docChanged) h.onChange(u.state.doc.toString());
+			// A change from elsewhere (live updates) isn't an edit: no draft, no save.
+			if (u.docChanged && !u.transactions.some((t) => t.annotation(remoteChange))) h.onChange(u.state.doc.toString());
 		}),
 		EditorView.domEventHandlers({
 			scroll: (_e, view) => {
