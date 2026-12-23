@@ -131,6 +131,10 @@ export function makeClient(set: string, branch: string) {
 		async beads(path?: string) {
 			return (await call<DocBeads>('GET', `/sets/${s}/beads${path ? `?path=${encodeURIComponent(path)}` : ''}`)).body;
 		},
+		/** Every bead of the set: those pointing into it and those of its databases pointing nowhere. */
+		async setBeads() {
+			return (await call<DocBeads>('GET', `/sets/${s}/beads?linked=any`)).body;
+		},
 		async backlinks(path: string) {
 			return (await call<{ backlinks: any[] }>('GET', `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).body.backlinks;
 		},

@@ -11,17 +11,22 @@ export interface Bead {
 	priority?: number;
 	issue_type: string;
 	assignee?: string;
+	labels?: string[];
 	parent?: string;
 	ready: boolean;
+	created_at?: string;
 	updated_at: string;
-	ref: string;
+	closed_at?: string;
+	close_reason?: string;
+	estimate?: number; // minutes
+	ref: string; // '' for a bead that points nowhere in docver (set scope)
 	path: string;
 	section: string; // the heading's slug now; '' = the whole document
 	heading?: string;
 	item?: string;
 	docver_sha?: string;
-	role: 'spec' | 'source' | 'related';
-	drift: Drift;
+	role: 'spec' | 'source' | 'related' | '';
+	drift: Drift | '';
 	external_ref?: string;
 }
 
@@ -29,6 +34,7 @@ export type Drift = 'current' | 'behind' | 'changed' | 'moved' | 'orphaned';
 
 export interface BeadSource {
 	database: string;
+	prefix?: string;
 	read_at?: string;
 	stale: boolean;
 	error?: string;
@@ -74,7 +80,7 @@ export const driftText: Record<Drift, string> = {
 };
 
 /** Drift that wants a look: needs a rebase (⟲) or is gone. */
-export const needsRebase = (b: Bead) => b.status !== 'closed' && b.drift !== 'current';
+export const needsRebase = (b: Bead) => b.status !== 'closed' && b.drift !== '' && b.drift !== 'current';
 
 /** Beads of a document grouped by the section they point at, in the document's
  *  heading order; the whole-document group first, unknown sections last. A bead with
@@ -106,3 +112,181 @@ export function chip(beads: Bead[]): { glyph: string; n: number; status: string 
 
 /** A bead id as bd makes them: prefix-hash, with .n for children. */
 export const isBeadID = (q: string) => /^[a-z][a-z0-9_]*-[a-z0-9]{2,}(\.\d+)*$/i.test(q.trim());
+
+// The Beads tab (docver changes/bead-boards.md, 2. The Beads tab): filters, kept in
+// the URL so a filtered view is linkable, grouping and sorting. All in the browser.
+
+export const STATUSES = ['open', 'in_progress', 'blocked', 'closed'] as const;
+export const statusText: Record<string, string> = { open: 'open', in_progress: 'in progress', blocked: 'blocked', closed: 'closed' };
+
+export type Scope = 'doc' | 'set';
+export type Grouping = 'section' | 'doc' | 'epic' | 'flat';
+export type Sorting = 'priority' | 'updated';
+
+export interface BeadFilter {
+	scope: Scope;
+	status: string[]; // of STATUSES; another bd status counts as open
+	ready: boolean; // only beads in bd ready
+	needs: boolean; // only beads whose design moved on (⟲) or is gone
+	type: string;
+	priority: number | null;
+	assignee: string; // '-' = nobody
+	label: string;
+	q: string;
+	group: Grouping | null; // null: the scope's default
+	sort: Sorting;
+}
+
+export const DEFAULT_STATUS = ['open', 'in_progress'];
+
+/** Reads ?beads=open,ready&btype=&bprio=&bwho=&blabel=&bq=&bscope=set&bgroup=&bsort=. */
+type Query = Pick<URLSearchParams, 'get' | 'has' | 'toString'>;
+
+export function parseFilter(q: Query): BeadFilter {
+	const toks = (q.get('beads') ?? '').split(',').map((t) => t.trim()).filter(Boolean);
+	let status = toks.filter((t) => (STATUSES as readonly string[]).includes(t));
+	if (toks.includes('all')) status = [...STATUSES];
+	if (!status.length) status = [...DEFAULT_STATUS];
+	const prio = q.get('bprio');
+	const group = q.get('bgroup');
+	return {
+		scope: q.get('bscope') === 'set' ? 'set' : 'doc',
+		status,
+		ready: toks.includes('ready'),
+		needs: toks.includes('needs'),
+		type: q.get('btype') ?? '',
+		priority: prio !== null && /^[0-4]$/.test(prio) ? Number(prio) : null,
+		assignee: q.get('bwho') ?? '',
+		label: q.get('blabel') ?? '',
+		q: q.get('bq') ?? '',
+		group: group === 'section' || group === 'doc' || group === 'epic' || group === 'flat' ? group : null,
+		sort: q.get('bsort') === 'updated' ? 'updated' : 'priority'
+	};
+}
+
+/** Writes the filter into the query, leaving other parameters alone; defaults are left out. */
+export function writeFilter(f: BeadFilter, q: Query): URLSearchParams {
+	const out = new URLSearchParams(q.toString());
+	for (const k of ['beads', 'btype', 'bprio', 'bwho', 'blabel', 'bq', 'bscope', 'bgroup', 'bsort']) out.delete(k);
+	const st = STATUSES.filter((s) => f.status.includes(s));
+	const isDefault = st.length === DEFAULT_STATUS.length && DEFAULT_STATUS.every((s) => st.includes(s as any));
+	const toks = [...(isDefault ? [] : st.length === STATUSES.length ? ['all'] : st), ...(f.ready ? ['ready'] : []), ...(f.needs ? ['needs'] : [])];
+	if (toks.length) out.set('beads', toks.join(','));
+	if (f.type) out.set('btype', f.type);
+	if (f.priority !== null) out.set('bprio', String(f.priority));
+	if (f.assignee) out.set('bwho', f.assignee);
+	if (f.label) out.set('blabel', f.label);
+	if (f.q) out.set('bq', f.q);
+	if (f.scope === 'set') out.set('bscope', 'set');
+	if (f.group) out.set('bgroup', f.group);
+	if (f.sort !== 'priority') out.set('bsort', f.sort);
+	return out;
+}
+
+/** Whether the URL asks for the Beads tab. */
+export const wantsBeadsTab = (q: Query) => ['beads', 'btype', 'bprio', 'bwho', 'blabel', 'bq', 'bscope', 'bgroup', 'bsort'].some((k) => q.has(k));
+
+const statusOf = (b: Bead) => ((STATUSES as readonly string[]).includes(b.status) ? b.status : b.status === 'hooked' ? 'in_progress' : 'open');
+
+export function matches(b: Bead, f: BeadFilter): boolean {
+	if (!f.status.includes(statusOf(b))) return false;
+	if (f.ready && !b.ready) return false;
+	if (f.needs && !needsRebase(b)) return false;
+	if (f.type && b.issue_type !== f.type) return false;
+	if (f.priority !== null && b.priority !== f.priority) return false;
+	if (f.assignee === '-' ? !!b.assignee : f.assignee && b.assignee !== f.assignee) return false;
+	if (f.label && !(b.labels ?? []).includes(f.label)) return false;
+	if (f.q) {
+		const q = f.q.toLowerCase();
+		if (!b.id.toLowerCase().includes(q) && !b.title.toLowerCase().includes(q)) return false;
+	}
+	return true;
+}
+
+/** The values the filter menus offer: what the beads in scope have. */
+export function facets(beads: Bead[]) {
+	const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))].sort();
+	return {
+		types: uniq(beads.map((b) => b.issue_type)),
+		assignees: uniq(beads.map((b) => b.assignee)),
+		labels: uniq(beads.flatMap((b) => b.labels ?? [])),
+		priorities: [...new Set(beads.map((b) => b.priority).filter((p): p is number => p !== undefined && p !== null))].sort()
+	};
+}
+
+const key = (b: Bead) => b.database + ' ' + b.id;
+
+/** One row per bead (a bead with several references in a group shows once). */
+export function uniqueBeads(beads: Bead[]): Bead[] {
+	const seen = new Set<string>();
+	return beads.filter((b) => (seen.has(key(b)) ? false : (seen.add(key(b)), true)));
+}
+
+export function sortBeads(beads: Bead[], by: Sorting): Bead[] {
+	const closed = (b: Bead) => (b.status === 'closed' ? 1 : 0);
+	return [...beads].sort((a, b) =>
+		closed(a) - closed(b) ||
+		(by === 'updated'
+			? (b.closed_at ?? b.updated_at).localeCompare(a.closed_at ?? a.updated_at)
+			: (a.priority ?? 9) - (b.priority ?? 9) || Number(b.ready) - Number(a.ready)) ||
+		a.id.localeCompare(b.id, undefined, { numeric: true })
+	);
+}
+
+export interface BeadGroup {
+	key: string; // a section slug, a path, an epic's id; '' = none
+	label: string;
+	beads: Bead[];
+}
+
+/** Groups the (filtered) beads. section: in heading order, the whole document first;
+ *  doc: by document, in path order, beads pointing nowhere last; epic: by the epic they
+ *  are under (all is every bead of the scope, to find epics); flat: one group. */
+export function groupBeads(beads: Bead[], g: Grouping, sort: Sorting, ctx: { slugs?: string[]; headings?: Record<string, string>; titles?: Record<string, string>; all?: Bead[] } = {}): BeadGroup[] {
+	if (g === 'section') {
+		return bySection(beads, ctx.slugs ?? []).map((x) => ({
+			key: x.section,
+			label: x.section === '' ? 'Whole document' : (ctx.headings?.[x.section] ?? '#' + x.section),
+			beads: sortBeads(x.beads, sort)
+		}));
+	}
+	if (g === 'flat') return [{ key: '', label: '', beads: sortBeads(uniqueBeads(beads), sort) }];
+	const groups = new Map<string, Bead[]>();
+	const add = (k: string, b: Bead) => {
+		const list = groups.get(k) ?? [];
+		if (!list.some((x) => key(x) === key(b))) list.push(b);
+		groups.set(k, list);
+	};
+	if (g === 'doc') {
+		for (const b of beads) add(b.ref ? b.path : '', b);
+		return [...groups.entries()]
+			.sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : a[0].localeCompare(b[0])))
+			.map(([k, bs]) => ({ key: k, label: k === '' ? 'Not in a document' : (ctx.titles?.[k] ?? k), beads: sortBeads(bs, sort) }));
+	}
+	// epic: the nearest ancestor of type epic (or the bead itself, for an epic).
+	const all = new Map<string, Bead>();
+	for (const b of [...(ctx.all ?? []), ...beads]) if (!all.has(key(b))) all.set(key(b), b);
+	const epicOf = (b: Bead): Bead | null => {
+		let cur: Bead | undefined = b;
+		for (let n = 0; cur && n < 32; n++) {
+			if (cur.issue_type === 'epic') return cur;
+			cur = cur.parent ? all.get(cur.database + ' ' + cur.parent) : undefined;
+		}
+		return null;
+	};
+	const epics = new Map<string, Bead>();
+	for (const b of beads) {
+		const e = epicOf(b);
+		if (e) epics.set(key(e), e);
+		add(e ? key(e) : '', b);
+	}
+	return [...groups.entries()]
+		.sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : a[0].localeCompare(b[0], undefined, { numeric: true })))
+		.map(([k, bs]) => ({ key: k, label: k === '' ? 'No epic' : `${epics.get(k)!.id} ${epics.get(k)!.title}`, beads: sortBeads(bs, sort) }));
+}
+
+/** The tab's count: closed/all beads in scope, one per bead. */
+export function tabCount(beads: Bead[]): { closed: number; total: number } {
+	const u = uniqueBeads(beads);
+	return { closed: u.filter((b) => b.status === 'closed').length, total: u.length };
+}

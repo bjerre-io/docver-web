@@ -1,9 +1,10 @@
 <script lang="ts">
-	// Beside the document: its outline, its beads, what it links to, and what links to it.
+	// Beside the document: its outline (with a dot where beads point), or what it links
+	// to and what links to it. The beads have their own tab (BeadsTab).
 	import { editURL } from '../format.js';
 	import { linkedAs } from '../library.js';
 	import { docRef } from '../ref.js';
-	import { bySection, chip, glyph, driftText, needsRebase, type DocBeads, type Bead } from '../beads.js';
+	import { chip, needsRebase, type DocBeads, type Bead } from '../beads.js';
 	interface Props {
 		set: string;
 		branch: string;
@@ -13,9 +14,10 @@
 		backlinks: any[] | null;
 		titles: Record<string, string>;
 		beads?: DocBeads | null;
+		part: 'outline' | 'links';
 		onHeading: (line: number) => void;
 	}
-	let { set, branch, path, headings, links, backlinks, titles, beads = null, onHeading }: Props = $props();
+	let { set, branch, path, headings, links, backlinks, titles, beads = null, part, onHeading }: Props = $props();
 	let copied = $state('');
 	// A reference for a bead's spec_id: follows main (pinned to the branch elsewhere).
 	async function copyRef(slug?: string) {
@@ -30,24 +32,12 @@
 		for (const b of backlinks ?? []) g.set(linkedAs(b.kind), [...(g.get(linkedAs(b.kind)) ?? []), b]);
 		return [...g.entries()];
 	});
-	// Beads by the section they point at; a heading's open beads give it a dot.
-	let showClosed = $state(false);
-	const shown = $derived((beads?.beads ?? []).filter((b) => showClosed || b.status !== 'closed'));
-	const groupsBy = $derived(bySection(shown, headings.map((h) => h.slug)));
+	// A heading's beads give it a dot.
 	const bySlug = $derived.by(() => {
 		const m = new Map<string, Bead[]>();
 		for (const b of beads?.beads ?? []) m.set(b.section, [...(m.get(b.section) ?? []), b]);
 		return m;
 	});
-	const headingOf = (slug: string) => headings.find((h) => h.slug === slug);
-	const stale = $derived(beads?.sources.find((s) => s.stale));
-	const closedN = $derived(new Set((beads?.beads ?? []).filter((b) => b.status === 'closed').map((b) => b.id)).size);
-	let copiedBead = $state('');
-	async function copyShow(id: string) {
-		await navigator.clipboard.writeText(`bd show ${id}`).catch(() => {});
-		copiedBead = id;
-		setTimeout(() => (copiedBead = ''), 1500);
-	}
 	const dotOf = (slug: string) => {
 		const bs = bySlug.get(slug) ?? [];
 		if (!bs.length) return null;
@@ -58,6 +48,7 @@
 </script>
 
 <div class="context small">
+	{#if part === 'outline'}
 	<section>
 		<h3>Outline <button class="ref" title="Copy as reference: {docRef(set, path, branch)}" onclick={() => copyRef()}>{copied === '(doc)' ? 'copied' : 'ref'}</button></h3>
 		{#each headings as h (h.line)}
@@ -70,32 +61,7 @@
 			<p class="muted">No headings.</p>
 		{/each}
 	</section>
-	{#if beads}
-		<section class="beads-panel">
-			<h3>Beads {#if beads.beads.length}<span class="count">{closedN}/{new Set(beads.beads.map((b) => b.id)).size}</span>{/if}
-				{#if beads.beads.some((b) => b.status === 'closed')}<button class="ref show" onclick={() => (showClosed = !showClosed)}>{showClosed ? 'open' : 'all'}</button>{/if}</h3>
-			{#if stale}<p class="muted stale" title={stale.error}>As of {stale.read_at?.slice(0, 16).replace('T', ' ') ?? 'never'}: Dolt can't be read.</p>{/if}
-			{#each groupsBy as g (g.section)}
-				<div class="sec">
-					{#if g.section === ''}<span class="muted">Whole document</span>
-					{:else if headingOf(g.section)}<a class="h sech" href="#{g.section}" onclick={(e) => { e.preventDefault(); onHeading(headingOf(g.section)!.line); }}>{headingOf(g.section)!.text}</a>
-					{:else}<span class="orphan" title="No such heading now">#{g.section}</span>{/if}
-				</div>
-				{#each g.beads as b (b.database + b.id + b.role)}
-					<div class="bead {b.status}" title="{b.id} · {b.status}{b.assignee ? ` · ${b.assignee}` : ''}{b.ready ? ' · ready' : ''}{b.item ? `
-item: ${b.item}` : ''}{b.drift !== 'current' ? `
-${b.drift}: ${driftText[b.drift]}` : ''}">
-						<span class="g">{glyph(b.status)}</span>
-						<span class="t">{b.title}</span>
-						{#if b.drift !== 'current' && b.status !== 'closed'}<span class="drift {b.drift}">{b.drift === 'orphaned' ? 'gone' : '⟲'}</span>{/if}
-						<button class="ref id" title="Copy: bd show {b.id}" onclick={() => copyShow(b.id)}>{copiedBead === b.id ? 'copied' : b.id}</button>
-					</div>
-				{/each}
-			{:else}
-				<p class="muted">{beads.beads.length ? 'No open beads.' : 'No beads point here.'}</p>
-			{/each}
-		</section>
-	{/if}
+	{:else}
 	<section>
 		<h3>Links to</h3>
 		{#each links as l (l.path)}
@@ -117,6 +83,7 @@ ${b.drift}: ${driftText[b.drift]}` : ''}">
 			{/each}
 		</section>
 	{/if}
+	{/if}
 </div>
 
 <style>
@@ -136,19 +103,4 @@ ${b.drift}: ${driftText[b.drift]}` : ''}">
 	.dot.in_progress { background: #d29922; }
 	.dot.closed { background: #2da44e; }
 	.dot.rebase { background: #cf222e; }
-	.count { text-transform: none; font-variant-numeric: tabular-nums; margin-left: 0.3rem; }
-	button.ref.show { visibility: visible; }
-	.sec { margin-top: 0.4rem; font-size: 0.75rem; }
-	.sec a.sech { display: inline; padding: 0 0.3rem; color: var(--muted); }
-	.orphan { color: #cf222e; padding: 0 0.3rem; }
-	.bead { display: flex; align-items: baseline; gap: 0.3rem; padding: 0.1rem 0.3rem; border-radius: var(--radius); }
-	.bead:hover { background: var(--line); }
-	.bead .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.bead.closed .t { color: var(--muted); text-decoration: line-through; }
-	.bead .g { width: 0.9rem; text-align: center; }
-	.bead.in_progress .g { color: #d29922; }
-	.bead.closed .g { color: #2da44e; }
-	.bead:hover button.ref.id { visibility: visible; }
-	.drift { font-size: 0.7rem; color: #cf222e; }
-	.stale { font-size: 0.75rem; }
 </style>

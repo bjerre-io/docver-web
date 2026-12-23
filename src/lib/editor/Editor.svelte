@@ -4,13 +4,14 @@
 	// after typing stops (at most every 5 s while typing), and into git when committed
 	// (Mod-s, submitting a round, or docver's autosave after 10 idle minutes).
 	import { onMount, onDestroy, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { EditorView } from '@codemirror/view';
 	import { EditorState, Compartment } from '@codemirror/state';
 	import { unifiedMergeView } from '@codemirror/merge';
 	import Doc from '../components/Doc.svelte';
 	import Tree from './Tree.svelte';
 	import Context from './Context.svelte';
+	import BeadsTab from './BeadsTab.svelte';
 	import Pending from './Pending.svelte';
 	import History from './History.svelte';
 	import type { Commit } from './client.js';
@@ -26,7 +27,7 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
-	import type { DocBeads, BeadCounts } from '../beads.js';
+	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
 	import { beadChips } from './beadChips.js';
 	import { ago, short, editURL, viewURL } from '../format.js';
 
@@ -418,7 +419,20 @@
 	}
 
 	// The right panel, and comparing or restoring versions.
-	let tab: 'doc' | 'pending' | 'history' | 'comments' = $state('doc');
+	let tab: 'doc' | 'beads' | 'links' | 'pending' | 'history' | 'comments' = $state(wantsBeadsTab(page.url.searchParams) ? 'beads' : 'doc');
+	// The Beads tab's filter lives in the URL (?beads=open,ready&btype=bug...), so a
+	// filtered view is linkable; changing it replaces the history entry.
+	// replaceState doesn't move page.url, so the filter is our state, read from the URL once.
+	let beadFilter: BeadFilter = $state(parseFilter(page.url.searchParams));
+	function setBeadFilter(f: BeadFilter) {
+		beadFilter = f;
+		const q = writeFilter(f, new URL(location.href).searchParams).toString();
+		replaceState(location.pathname + (q ? '?' + q.replaceAll('%2C', ',') : '') + location.hash, page.state); // commas read better
+	}
+	const beadCount = $derived.by(() => {
+		const d = docBeads as DocBeads | null;
+		return d ? tabCount(d.beads) : null;
+	});
 	/** On narrow screens the documents list and the side panel are drawers (only CSS looks at this). */
 	let drawer: 'tree' | 'side' | null = $state(null);
 	function openTab(t: typeof tab) {
@@ -434,6 +448,7 @@
 		const ext = beadChips(headings, docBeads?.beads ?? [], (slug) => {
 			const h = headings.find((x) => x.slug === slug);
 			if (h) toLine(h.line);
+			openTab('beads');
 		});
 		untrack(() => view?.dispatch({ effects: chips.reconfigure(ext) }));
 	});
@@ -927,13 +942,22 @@
 		{#if drawer}<button class="scrim for-{drawer}" aria-label="Close" onclick={() => (drawer = null)}></button>{/if}
 		<aside class="side" class:open={drawer === 'side'} aria-label="About this document">
 			<div class="tabs small" role="tablist">
-				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')} title="Outline and links">Outline</button>
+				<button role="tab" aria-selected={tab === 'doc'} class:on={tab === 'doc'} onclick={() => (tab = 'doc')}>Outline</button>
+				{#if docBeads}<button role="tab" aria-selected={tab === 'beads'} class:on={tab === 'beads'} onclick={() => (tab = 'beads')} title="Beads: closed / all pointing at this document">Beads{beadCount?.total ? ` ${beadCount.closed}/${beadCount.total}` : ''}</button>{/if}
+				<button role="tab" aria-selected={tab === 'links'} class:on={tab === 'links'} onclick={() => (tab = 'links')} title="Links to and from this document">Links</button>
 				<button role="tab" aria-selected={tab === 'pending'} class:on={tab === 'pending'} onclick={() => (tab = 'pending')}>Uncommitted{myDrafts.length ? ` (${myDrafts.length})` : ''}</button>
 				<button role="tab" aria-selected={tab === 'history'} class:on={tab === 'history'} onclick={() => (tab = 'history')}>History</button>
 				<button role="tab" aria-selected={tab === 'comments'} class:on={tab === 'comments'} onclick={() => (tab = 'comments')}>Comments{openCount ? ` (${openCount})` : ''}</button>
 			</div>
 			{#if tab === 'doc'}
-				<Context set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
+				<Context part="outline" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
+			{:else if tab === 'beads' && docBeads}
+				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={() => client.setBeads()} onFilter={setBeadFilter}
+					onHeading={(l) => { drawer = null; toLine(l); }} />
+			{:else if tab === 'beads'}
+				<p class="muted small">Beads aren't available: docver has none for this set, or can't read them.</p>
+			{:else if tab === 'links'}
+				<Context part="links" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'pending'}
 				<Pending set={set.slug} {branch} current={path} mine={myDrafts} {others} {titles} showing={!!diffing}
 					onShowChanges={showChanges} onCommit={(ps, m) => commitPaths(ps, m)} onDiscard={discardFile} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bySection, chip, glyph, isBeadID, type Bead } from './beads.js';
+import { bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -31,5 +31,52 @@ describe('beads', () => {
 		expect(isBeadID('dv-a1b')).toBe(true);
 		expect(isBeadID('dv-qtv.1')).toBe(true);
 		expect(isBeadID('checkout flow')).toBe(false);
+	});
+});
+
+describe('the Beads tab', () => {
+	const q = (s: string) => new URLSearchParams(s);
+	it('reads and writes filters in the URL, defaults left out', () => {
+		const f = parseFilter(q('view=x'));
+		expect(f).toMatchObject({ scope: 'doc', status: ['open', 'in_progress'], ready: false, group: null, sort: 'priority' });
+		expect(writeFilter(f, q('view=x')).toString()).toBe('view=x');
+		expect(wantsBeadsTab(q('view=x'))).toBe(false);
+		const g = parseFilter(q('beads=open,ready,needs&btype=bug&bprio=1&bwho=-&bq=Key&bscope=set&bgroup=epic&bsort=updated'));
+		expect(g).toMatchObject({ scope: 'set', status: ['open'], ready: true, needs: true, type: 'bug', priority: 1, assignee: '-', q: 'Key', group: 'epic', sort: 'updated' });
+		expect(parseFilter(writeFilter(g, q(''))).status).toEqual(['open']);
+		expect(writeFilter({ ...g, status: ['open', 'in_progress', 'blocked', 'closed'] }, q('')).get('beads')).toBe('all,ready,needs');
+		expect(parseFilter(q('beads=all')).status).toHaveLength(4);
+		expect(parseFilter(q('bprio=9')).priority).toBeNull();
+		expect(wantsBeadsTab(q('bscope=set'))).toBe(true);
+	});
+	it('filters', () => {
+		const f = parseFilter(q(''));
+		const x = { ...b('dw-1', 's'), ready: true, priority: 1, assignee: 'dan', labels: ['ui'] };
+		expect(matches(x, f)).toBe(true);
+		expect(matches({ ...x, status: 'closed' }, f)).toBe(false);
+		expect(matches({ ...x, status: 'hooked' }, f)).toBe(true);
+		expect(matches(x, parseFilter(q('beads=ready')))).toBe(true);
+		expect(matches({ ...x, ready: false }, parseFilter(q('beads=ready')))).toBe(false);
+		expect(matches(x, parseFilter(q('beads=needs')))).toBe(false);
+		expect(matches({ ...x, drift: 'behind' }, parseFilter(q('beads=needs')))).toBe(true);
+		expect(matches({ ...x, drift: '', ref: '' }, parseFilter(q('beads=needs')))).toBe(false);
+		expect(matches(x, parseFilter(q('bwho=-')))).toBe(false);
+		expect(matches(x, parseFilter(q('blabel=ui&bprio=1&bq=DW-')))).toBe(true);
+		expect(matches(x, parseFilter(q('btype=bug')))).toBe(false);
+	});
+	it('groups by document and by epic, one row per bead', () => {
+		const epic = { ...b('dw-e', ''), issue_type: 'epic', ref: '', path: '', drift: '' as const, role: '' as const };
+		const c1 = { ...b('dw-e.1', 's'), parent: 'dw-e', ref: 'r', path: 'a.md' };
+		const c1b = { ...c1, path: 'b.md' };
+		const sub = { ...b('dw-e.1.1', 's'), parent: 'dw-e.1', ref: 'r', path: 'a.md', priority: 0 };
+		const loose = { ...b('dw-x', ''), ref: '', path: '', drift: '' as const, role: '' as const };
+		const byDoc = groupBeads([c1, c1b, sub, loose], 'doc', 'priority', { titles: { 'a.md': 'A' } });
+		expect(byDoc.map((g) => [g.label, g.beads.map((x) => x.id)])).toEqual([['A', ['dw-e.1.1', 'dw-e.1']], ['b.md', ['dw-e.1']], ['Not in a document', ['dw-x']]]);
+		const byEpic = groupBeads([c1, c1b, sub, loose], 'epic', 'priority', { all: [epic] });
+		expect(byEpic.map((g) => [g.key, g.beads.map((x) => x.id)])).toEqual([['docver dw-e', ['dw-e.1.1', 'dw-e.1']], ['', ['dw-x']]]);
+		expect(byEpic[0].label).toBe('dw-e dw-e');
+		expect(groupBeads([c1, c1b], 'flat', 'priority')[0].beads).toHaveLength(1);
+		expect(groupBeads([c1, { ...b('z', 'plan') }], 'section', 'priority', { slugs: ['plan', 's'], headings: { plan: 'Plan' } }).map((g) => g.label)).toEqual(['Plan', '#s']);
+		expect(tabCount([c1, c1b, { ...sub, status: 'closed' }])).toEqual({ closed: 1, total: 2 });
 	});
 });

@@ -243,9 +243,10 @@ test('the workspace: tree, outline, links, organizing', async ({ page }) => {
 	await nav.getByRole('link', { name: 'Library design' }).click();
 	await expect(page).toHaveURL(/\/s\/library\/edit\/spec\/design\.md$/);
 
-	// Beside it: outline, and who links here.
+	// Beside it: the outline, and in the Links tab who links here.
 	const ctx = page.locator('aside.side .context');
 	await expect(ctx.getByRole('button', { name: 'Checkout' })).toBeVisible();
+	await page.getByRole('tab', { name: 'Links' }).click();
 	await expect(ctx).toContainText('Verified by');
 	await expect(ctx).toContainText('Cited by');
 	await ctx.getByRole('link', { name: 'Checkout QA' }).click();
@@ -384,6 +385,7 @@ test('drag to organize: reorder within a space, move to another', async ({ page 
 	await expect(nav.locator('a[title="research/aa-beta.md"]')).toBeVisible({ timeout: 15_000 });
 	expect((await api(dev.dan, 'GET', '/sets/library/files/research/aa-beta.md?ref=main')).status).toBe(200);
 	expect((await api(dev.dan, 'GET', '/sets/library/files/spec/aa-beta.md?ref=main')).status).toBe(404);
+	await page.getByRole('tab', { name: 'Links' }).click();
 	await expect(page.locator('aside.side .context')).toContainText('Beta'); // Alpha still links to it
 });
 
@@ -510,7 +512,7 @@ test('copy as reference: a heading in the outline, the document in the read view
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docver:demo/spec/design.md@accepted/1#decisions');
 });
 
-test('beads: the panel, heading chips, task status, outline dots, sidebar progress, search', async ({ page }) => {
+test('beads: the Beads tab and its filters, heading chips, task status, outline dots, sidebar progress, search', async ({ page }) => {
 	// The dev backend seeds four beads into spec/design.md (Checkout and the whole
 	// document); a task item for one of them.
 	const tree = await api(dev.dan, 'GET', '/sets/library/tree?ref=main');
@@ -523,23 +525,51 @@ test('beads: the panel, heading chips, task status, outline dots, sidebar progre
 			content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays.\n\n* [ ] card form\n' }]
 	});
 	await page.goto('/s/library/edit/spec/design.md');
+	// The outline's Checkout heading has a dot: it needs a rebase.
 	const ctx = page.locator('aside.side .context');
-	const panel = ctx.locator('.beads-panel');
-	await expect(panel.locator('h3')).toContainText('2/4');
-	// Open beads by section; the changed one wants a rebase; closed ones on request.
+	await expect(ctx.locator('.hrow', { hasText: 'Checkout' }).locator('.dot.rebase')).toBeVisible();
+	// The Beads tab: its count, open beads by section, the changed one wants a rebase.
+	const tab = page.getByRole('tab', { name: /^Beads/ });
+	await expect(tab).toHaveText('Beads 2/4');
+	await tab.click();
+	const panel = page.locator('aside.side .beads-tab');
 	await expect(panel.locator('.bead')).toHaveCount(2);
 	await expect(panel.locator('.bead.in_progress')).toContainText('Take payments');
 	await expect(panel.locator('.bead', { hasText: 'Refunds' }).locator('.drift')).toHaveText('⟲');
-	await panel.getByRole('button', { name: 'all' }).click();
+	// Closed ones too; then only what's ready. The filter is in the URL and survives a reload.
+	await panel.getByRole('button', { name: '✓ closed' }).click();
 	await expect(panel.locator('.bead')).toHaveCount(4);
 	await expect(panel).toContainText('Whole document');
-	// The outline's Checkout heading has a dot: it needs a rebase.
-	await expect(ctx.locator('.hrow', { hasText: 'Checkout' }).locator('.dot.rebase')).toBeVisible();
+	await panel.getByRole('button', { name: 'ready', exact: true }).click();
+	await expect(page).toHaveURL(/[?&]beads=open,in_progress,closed,ready/);
+	await expect(panel.locator('.bead')).toHaveCount(1);
+	await page.reload();
+	await expect(page.getByRole('tab', { name: /^Beads/ })).toHaveAttribute('aria-selected', 'true');
+	await expect(panel.locator('.bead')).toHaveCount(1);
+	await expect(panel.locator('.bead')).toContainText('Refunds');
+	await expect(panel).toContainText('3 hidden by the filters');
+	await panel.getByRole('button', { name: 'clear' }).click();
+	await expect(panel.locator('.bead')).toHaveCount(4);
+	// The whole set, by document: a bead pointing nowhere is listed under its own heading.
+	await panel.getByRole('radio', { name: 'This set' }).click();
+	await expect(page).toHaveURL(/bscope=set/);
+	await expect(panel.locator('.sec')).toHaveCount(2);
+	await expect(panel.locator('.sec').last()).toContainText('Not in a document');
+	await expect(panel.locator('.bead', { hasText: 'Tidy the build' })).toBeVisible();
+	await panel.getByRole('radio', { name: 'This document' }).click();
+	await expect(panel.locator('.bead', { hasText: 'Tidy the build' })).toHaveCount(0);
+	// Links have their own tab.
+	await page.getByRole('tab', { name: 'Links' }).click();
+	await expect(page.locator('aside.side .context h3').first()).toHaveText('Links to');
 	// A chip after the heading in the editor, and the item's bead, closed on an open box.
 	// The commit above reindexed the set, which recomputed drift against the seeded base
 	// (abc, no such commit): both open Checkout beads read as changed.
 	await expect(page.locator('.cm-bead-chip.rebase')).toHaveText('◐ 1  ○ 1  ✓ 1  ⟲ 2');
 	await expect(page.locator('.cm-bead-chip.mismatch')).toHaveText('✓ dv-card');
+	// A heading's chip opens the Beads tab.
+	await page.getByRole('tab', { name: 'Outline' }).click();
+	await page.locator('.cm-bead-chip.rebase').click();
+	await expect(page.getByRole('tab', { name: /^Beads/ })).toHaveAttribute('aria-selected', 'true');
 	// The sidebar: 2 of 4 closed, behind the design.
 	await expect(page.locator('.beads', { hasText: '2/4' })).toContainText('⟲');
 	// The read view has the chip too.
