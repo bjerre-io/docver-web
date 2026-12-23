@@ -444,6 +444,9 @@
 	// kept from document to document. Full width folds the tree and the panel away.
 	let docView: 'doc' | 'board' = $state(viewParam(page.url.searchParams));
 	let fullWidth = $state(false);
+	// Lists or Graph on the board: `?blayout=graph`. The graph (Svelte Flow) loads when first shown.
+	let boardLayout: 'lists' | 'graph' = $state(page.url.searchParams.get('blayout') === 'graph' ? 'graph' : 'lists');
+	const loadGraph = () => import('./graph/DocGraph.svelte');
 	async function setView(v: 'doc' | 'board', at?: string) {
 		docView = v;
 		if (v === 'doc') fullWidth = false;
@@ -460,6 +463,8 @@
 		const q = writeFilter(beadFilter, new URL(location.href).searchParams);
 		if (docView === 'board') q.set('view', 'board');
 		else q.delete('view');
+		if (docView === 'board' && boardLayout === 'graph') q.set('blayout', 'graph');
+		else q.delete('blayout');
 		if (openBead) q.set('bead', openBead.id);
 		else q.delete('bead');
 		const qs = q.toString();
@@ -981,9 +986,26 @@
 		</div>
 		<div class="editor" class:formatted class:hidden={!!viewing || boardOn} bind:this={host}></div>
 		{#if boardOn}
-			<DocBoard beads={docBeads?.beads ?? []} filter={beadFilter} {headings} open={openBead?.id ?? null}
-				onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }}
-				onSection={(slug) => setView('doc', slug)} onClearFilter={() => setBeadFilter(parseFilter(new URLSearchParams()))} />
+			<div class="board-wrap">
+				<div class="board-bar small">
+					<div class="seg" title="The board as lists or as a dependency graph">
+						<button class:on={boardLayout === 'lists'} aria-pressed={boardLayout === 'lists'} onclick={() => ((boardLayout = 'lists'), writeURL())}>Lists</button>
+						<button class:on={boardLayout === 'graph'} aria-pressed={boardLayout === 'graph'} onclick={() => ((boardLayout = 'graph'), writeURL())}>Graph</button>
+					</div>
+				</div>
+				{#if boardLayout === 'graph'}
+					{#await loadGraph()}
+						<p class="muted small" style="padding:1rem">Loading the graph…</p>
+					{:then m}
+						<m.default load={() => client.beadGraph(path)} filter={beadFilter} open={openBead?.id ?? null}
+							onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }} />
+					{/await}
+				{:else}
+					<DocBoard beads={docBeads?.beads ?? []} filter={beadFilter} {headings} open={openBead?.id ?? null}
+						onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }}
+						onSection={(slug) => setView('doc', slug)} onClearFilter={() => setBeadFilter(parseFilter(new URLSearchParams()))} />
+				{/if}
+			</div>
 		{/if}
 		<BeadPop root={host} find={findBead} section={(slug) => (docBeads?.beads ?? []).filter((b) => b.section === slug)}
 			loadDetail={(db, id) => client.bead(db, id)} onOpen={(b) => showBead({ database: b.database, id: b.id })} />
@@ -1083,6 +1105,9 @@
 	.pill { border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; }
 	.pill.dirty { border-color: var(--warn); color: var(--warn); }
 	.editor.hidden { display: none; }
+	.board-wrap { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+	.board-wrap > :global(*:last-child) { flex: 1; }
+	.board-bar { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 1rem; border-bottom: 1px solid var(--line); background: var(--bg); }
 	/* Full width (board only): the middle column takes the row. */
 	.body.full { grid-template-columns: minmax(0, 1fr); }
 	.body.full .tree-wrap, .body.full .side { display: none; }

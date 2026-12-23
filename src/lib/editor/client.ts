@@ -1,5 +1,6 @@
 // The editor's calls to docver, through the app's same-origin /api proxy.
 import type { DocBeads, BeadDetail, BeadPrefix } from '../beads.js';
+import type { BeadGraph } from '../beadGraph.js';
 export class HttpError extends Error {
 	constructor(
 		public status: number,
@@ -134,6 +135,10 @@ export function makeClient(set: string, branch: string) {
 		/** Every bead of the set: those pointing into it and those of its databases pointing nowhere. */
 		async setBeads() {
 			return (await call<DocBeads>('GET', `/sets/${s}/beads?linked=any`)).body;
+		},
+		/** A document's beads as a dependency graph, with what blocks them from outside it. */
+		async beadGraph(path: string) {
+			return (await call<BeadGraph>('GET', `/sets/${s}/beads/graph?path=${encodeURIComponent(path)}`)).body;
 		},
 		/** One bead in detail: its references, edges both ways, and bd show's text and comments. */
 		async bead(database: string, id: string) {

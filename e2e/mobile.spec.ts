@@ -64,6 +64,14 @@ test.describe('phone', () => {
 		await expect(page.getByRole('button', { name: 'Full width' })).toBeHidden();
 	});
 
+	test('the graph fits the screen and opens a bead on tap', async ({ page }) => {
+		await page.goto('/s/library/edit/spec/design.md?view=board&blayout=graph');
+		await expect(page.locator('.bead-node')).toHaveCount(5);
+		await noSideScroll(page);
+		await page.locator('.bead-node[data-bead="dv-ref"]').tap();
+		await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
+	});
+
 	test('pages fit the screen', async ({ page }) => {
 		for (const url of ['/sets', '/s/demo', '/s/demo/history', '/s/demo/changes/1', '/search?q=design', '/s/library/view/spec/design.md', '/s/library/edit/spec/design.md']) {
 			await page.goto(url);

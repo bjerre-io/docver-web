@@ -650,6 +650,31 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await expect(page.locator('.tree')).toBeHidden();
 	await page.getByRole('button', { name: 'Full width' }).click();
 	await expect(page.locator('aside.side')).toBeVisible();
+	// Graph: the blocks chain dv-loose (outside the document, faded) → dv-pay → dv-ref in
+	// three columns, marked critical; hover lights the chain; a node opens the bead.
+	await page.getByRole('button', { name: 'Graph', exact: true }).click();
+	await expect(page).toHaveURL(/blayout=graph/);
+	const node = (id: string) => page.locator(`.bead-node[data-bead="${id}"]`);
+	await expect(page.locator('.bead-node')).toHaveCount(5);
+	await expect(node('dv-loose')).toHaveClass(/outside/);
+	await expect(node('dv-ref')).toHaveClass(/ready/);
+	await expect(page.locator('.bead-node.critical')).toHaveCount(3);
+	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(2);
+	const x = async (id: string) => (await node(id).boundingBox())!.x;
+	expect(await x('dv-loose')).toBeLessThan(await x('dv-pay'));
+	expect(await x('dv-pay')).toBeLessThan(await x('dv-ref'));
+	await node('dv-pay').hover();
+	await expect(node('dv-card')).toHaveClass(/dim/);
+	await expect(node('dv-ref')).toHaveClass(/lit/);
+	await page.mouse.move(5, 5);
+	await expect(page.locator('.bead-node.dim')).toHaveCount(0);
+	await node('dv-ref').click();
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
+	await expect(node('dv-ref')).toHaveClass(/\bopen\b/);
+	await page.reload();
+	await expect(page.locator('.bead-node')).toHaveCount(5);
+	await page.getByRole('button', { name: 'Lists', exact: true }).click();
+	await expect(page).not.toHaveURL(/blayout/);
 	// A lane's section label goes back to the document at that heading.
 	await board.locator('.lane-head .sec', { hasText: 'Checkout' }).click();
 	await expect(page).not.toHaveURL(/view=board/);
