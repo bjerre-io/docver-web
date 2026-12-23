@@ -290,3 +290,86 @@ export function tabCount(beads: Bead[]): { closed: number; total: number } {
 	const u = uniqueBeads(beads);
 	return { closed: u.filter((b) => b.status === 'closed').length, total: u.length };
 }
+
+// One bead in detail (docver changes/bead-boards.md, 4. The bead view), from
+// GET /v1/beads/{database}/{id}.
+
+export interface BeadRef {
+	set: string;
+	ref: string;
+	path: string;
+	section: string;
+	heading?: string;
+	item?: string;
+	docver_sha?: string;
+	role: 'spec' | 'source' | 'related';
+	drift: Drift;
+}
+
+export interface BeadEdge {
+	id: string;
+	type: string; // blocks, parent-child, discovered-from, related, ...
+	title?: string; // when docver has the other bead
+	status?: string;
+	ready?: boolean;
+}
+
+export interface BeadComment {
+	author: string;
+	text: string;
+	created_at: string;
+}
+
+export interface BeadDetail extends Bead {
+	spec_id?: string;
+	description?: string;
+	acceptance?: string;
+	refs: BeadRef[];
+	depends_on: BeadEdge[];
+	dependents: BeadEdge[];
+	notes?: string;
+	design?: string;
+	comments: BeadComment[]; // newest first
+	live: boolean; // notes and comments read from bd now
+	live_error?: string;
+	source: BeadSource;
+}
+
+export interface BeadPrefix {
+	database: string;
+	prefix: string;
+}
+
+/** The database a bead id belongs to, by the longest known prefix it starts with
+ *  (`dw-aij.3` → the database whose prefix is `dw`). */
+export function databaseFor(id: string, prefixes: BeadPrefix[]): string | null {
+	let best: BeadPrefix | null = null;
+	for (const p of prefixes) {
+		if (id.toLowerCase().startsWith(p.prefix.toLowerCase() + '-') && (!best || p.prefix.length > best.prefix.length)) best = p;
+	}
+	return best?.database ?? null;
+}
+
+/** A bead's edges as the view lists them, in this order; empty groups left out. */
+export function depGroups(d: Pick<BeadDetail, 'depends_on' | 'dependents'>): { label: string; edges: BeadEdge[] }[] {
+	const out = (type: string) => d.depends_on.filter((e) => e.type === type);
+	const inn = (type: string) => d.dependents.filter((e) => e.type === type);
+	const known = ['blocks', 'parent-child', 'discovered-from', 'related'];
+	const groups = [
+		{ label: 'Blocked by', edges: out('blocks') },
+		{ label: 'Blocks', edges: inn('blocks') },
+		{ label: 'Parent', edges: out('parent-child') },
+		{ label: 'Children', edges: inn('parent-child') },
+		{ label: 'Discovered from', edges: out('discovered-from') },
+		{ label: 'Discovered here', edges: inn('discovered-from') },
+		{ label: 'Related', edges: [...out('related'), ...inn('related')] },
+		{ label: 'Other', edges: [...d.depends_on, ...d.dependents].filter((e) => !known.includes(e.type)) }
+	];
+	return groups.filter((g) => g.edges.length);
+}
+
+/** The bead to open, from ?bead= (an id as bd makes them), or null. */
+export const beadParam = (q: Pick<URLSearchParams, 'get'>) => {
+	const v = q.get('bead')?.trim() ?? '';
+	return isBeadID(v) ? v : null;
+};

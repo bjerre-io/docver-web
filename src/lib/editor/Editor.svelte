@@ -27,7 +27,7 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
-	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
+	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
 	import { beadChips } from './beadChips.js';
 	import { ago, short, editURL, viewURL } from '../format.js';
 
@@ -419,16 +419,40 @@
 	}
 
 	// The right panel, and comparing or restoring versions.
-	let tab: 'doc' | 'beads' | 'links' | 'pending' | 'history' | 'comments' = $state(wantsBeadsTab(page.url.searchParams) ? 'beads' : 'doc');
+	let tab: 'doc' | 'beads' | 'links' | 'pending' | 'history' | 'comments' = $state(wantsBeadsTab(page.url.searchParams) || beadParam(page.url.searchParams) ? 'beads' : 'doc');
 	// The Beads tab's filter lives in the URL (?beads=open,ready&btype=bug...), so a
 	// filtered view is linkable; changing it replaces the history entry.
 	// replaceState doesn't move page.url, so the filter is our state, read from the URL once.
 	let beadFilter: BeadFilter = $state(parseFilter(page.url.searchParams));
+	// The bead open in the Beads tab: ?bead=<id> in the URL, its database found by prefix.
+	let openBead: { database: string; id: string } | null = $state(null);
+	function writeURL() {
+		const q = writeFilter(beadFilter, new URL(location.href).searchParams);
+		if (openBead) q.set('bead', openBead.id);
+		else q.delete('bead');
+		const qs = q.toString();
+		replaceState(location.pathname + (qs ? '?' + qs.replaceAll('%2C', ',') : '') + location.hash, page.state); // commas read better
+	}
 	function setBeadFilter(f: BeadFilter) {
 		beadFilter = f;
-		const q = writeFilter(f, new URL(location.href).searchParams).toString();
-		replaceState(location.pathname + (q ? '?' + q.replaceAll('%2C', ',') : '') + location.hash, page.state); // commas read better
+		writeURL();
 	}
+	function showBead(b: { database: string; id: string } | null) {
+		openBead = b;
+		if (b) openTab('beads');
+		writeURL();
+	}
+	onMount(() => {
+		const id = beadParam(page.url.searchParams);
+		if (!id) return;
+		client.beadPrefixes().then((ps) => {
+			const database = databaseFor(id, ps);
+			if (database) {
+				openBead = { database, id };
+				openTab('beads');
+			}
+		}, () => {});
+	});
 	const beadCount = $derived.by(() => {
 		const d = docBeads as DocBeads | null;
 		return d ? tabCount(d.beads) : null;
@@ -448,6 +472,7 @@
 		const ext = beadChips(headings, docBeads?.beads ?? [], (slug) => {
 			const h = headings.find((x) => x.slug === slug);
 			if (h) toLine(h.line);
+			showBead(null); // the list, at this section's beads
 			openTab('beads');
 		});
 		untrack(() => view?.dispatch({ effects: chips.reconfigure(ext) }));
@@ -953,6 +978,7 @@
 				<Context part="outline" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads' && docBeads}
 				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={() => client.setBeads()} onFilter={setBeadFilter}
+					open={openBead} loadBead={(db, id) => client.bead(db, id)} onOpen={showBead}
 					onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads'}
 				<p class="muted small">Beads aren't available: docver has none for this set, or can't read them.</p>

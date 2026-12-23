@@ -3,11 +3,11 @@
 	// beads or the whole set's, filtered (the filter lives in the URL), grouped and
 	// sorted. Bead text is written by agents: shown as plain text only.
 	import { untrack } from 'svelte';
-	import { goto } from '$app/navigation';
 	import { editURL } from '../format.js';
+	import BeadView from '../components/BeadView.svelte';
 	import {
 		STATUSES, statusText, glyph, driftText, needsRebase, matches, facets, groupBeads, tabCount,
-		type Bead, type BeadFilter, type DocBeads, type Grouping
+		type Bead, type BeadDetail, type BeadFilter, type DocBeads, type Grouping
 	} from '../beads.js';
 	interface Props {
 		set: string;
@@ -19,8 +19,11 @@
 		loadSet: () => Promise<DocBeads>; // every bead of the set, pointing anywhere or nowhere
 		onFilter: (f: BeadFilter) => void;
 		onHeading: (line: number) => void;
+		open: { database: string; id: string } | null; // the bead shown instead of the list
+		loadBead: (database: string, id: string) => Promise<BeadDetail>;
+		onOpen: (b: { database: string; id: string } | null) => void;
 	}
-	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading }: Props = $props();
+	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading, open: opened, loadBead, onOpen }: Props = $props();
 
 	let setBeads: DocBeads | null = $state(null);
 	let setError = $state('');
@@ -65,14 +68,13 @@
 		set_({ ready: false, needs: false, type: '', priority: null, assignee: '', label: '', q: '' });
 	}
 
-	// A row opens where the bead points (the bead view comes with dw-aij.3).
+	// A row opens the bead view; in this document it also scrolls to the bead's section.
 	function open(b: Bead) {
 		if (filter.scope === 'doc') {
 			const h = b.section ? headingOf(b.section) : null;
 			if (h) onHeading(h.line);
-			return;
 		}
-		if (b.ref) goto(editURL(set, branch, b.path) + (b.section ? '#' + b.section : ''));
+		onOpen({ database: b.database, id: b.id });
 	}
 	let copied = $state('');
 	async function copyShow(id: string) {
@@ -90,6 +92,10 @@
 		].filter(Boolean).join('\n');
 </script>
 
+{#if opened}
+<BeadView database={opened.database} id={opened.id} {set} {branch} load={loadBead}
+	onOpen={(database, id) => onOpen({ database, id })} onBack={() => onOpen(null)} />
+{:else}
 <div class="beads-tab small">
 	<div class="scope" role="radiogroup" aria-label="Scope">
 		<button role="radio" aria-checked={filter.scope === 'doc'} class={{ on: filter.scope === 'doc' }} onclick={() => set_({ scope: 'doc', group: null })}>This document</button>
@@ -180,6 +186,7 @@
 		{/if}
 	{/if}
 </div>
+{/if}
 
 <style>
 	.beads-tab { padding: 0 0.1rem; }

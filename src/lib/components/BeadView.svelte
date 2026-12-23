@@ -1,0 +1,185 @@
+<script lang="ts">
+	// One bead, read-only (docver changes/bead-boards.md, 4. The bead view): header,
+	// where it points (with drift), its text, its dependencies, notes and comments,
+	// and the bd commands to act on it. Bead text is written by agents: plain text only.
+	import { editURL, ago } from '../format.js';
+	import { glyph, statusText, driftText, depGroups, type BeadDetail } from '../beads.js';
+	interface Props {
+		database: string;
+		id: string;
+		set?: string; // the set being edited: its references open on this branch
+		branch?: string;
+		load: (database: string, id: string) => Promise<BeadDetail>;
+		onOpen?: (database: string, id: string) => void; // another bead, from a dependency
+		onBack?: () => void;
+		initial?: BeadDetail | null; // already loaded (the /b/<id> page)
+	}
+	let { database, id, set = '', branch = 'main', load, onOpen, onBack, initial = null }: Props = $props();
+
+	let d = $state(null as BeadDetail | null);
+	let error = $state('');
+	$effect(() => {
+		const db = database, bid = id;
+		if (initial && initial.id === bid && initial.database === db) {
+			d = initial;
+			return;
+		}
+		d = null;
+		error = '';
+		load(db, bid).then(
+			(x) => { if (bid === id) d = x; },
+			(e) => { if (bid === id) error = String(e?.message ?? e); }
+		);
+	});
+
+	const groups = $derived(d ? depGroups(d) : []);
+	let allComments = $state(false);
+	const comments = $derived(d ? (allComments ? d.comments : d.comments.slice(0, 5)) : []);
+	// A reference opens its document with this bead still open beside it.
+	const refURL = (r: BeadDetail['refs'][number]) => {
+		const u = editURL(r.set, r.set === set ? branch : 'main', r.path);
+		return u + (u.includes('?') ? '&' : '?') + 'bead=' + encodeURIComponent(id) + (r.section ? '#' + r.section : '');
+	};
+	const compareURL = (r: BeadDetail['refs'][number]) => `/s/${encodeURIComponent(r.set)}/compare?base=${encodeURIComponent(r.docver_sha ?? '')}&head=main`;
+	const when = (iso?: string) => (iso ? `${iso.slice(0, 10)} (${ago(iso)})` : '');
+
+	let copied = $state('');
+	async function copy(what: string, text: string) {
+		await navigator.clipboard.writeText(text).catch(() => {});
+		copied = what;
+		setTimeout(() => (copied = ''), 1500);
+	}
+	const shareURL = $derived(typeof location === 'undefined' ? `/b/${id}` : `${location.origin}/b/${id}`);
+</script>
+
+<div class="bead-view small">
+	<div class="top">
+		{#if onBack}<button class="back" onclick={onBack} aria-label="Back to the list">← Beads</button>{/if}
+		<button class="copy" onclick={() => copy('link', shareURL)} title="Copy a link to this bead: {shareURL}">{copied === 'link' ? 'copied' : 'Copy link'}</button>
+	</div>
+	{#if error}
+		<p class="muted">Couldn't load {id}: {error}</p>
+	{:else if !d}
+		<p class="muted">Loading {id}…</p>
+	{:else}
+		<header>
+			<h3 class="title {d.status}"><span class="g">{glyph(d.status)}</span> {d.title}</h3>
+			<div class="facts">
+				<code>{d.id}</code>
+				<span class="st {d.status}">{statusText[d.status] ?? d.status}</span>
+				{#if d.ready}<span class="ready">ready</span>{/if}
+				{#if d.priority !== undefined && d.priority !== null}<span>P{d.priority}</span>{/if}
+				<span>{d.issue_type}</span>
+				{#if d.assignee}<span>{d.assignee}</span>{/if}
+				{#each d.labels ?? [] as l (l)}<span class="label">{l}</span>{/each}
+			</div>
+			<dl class="dates muted">
+				{#if d.created_at}<dt>Created</dt><dd>{when(d.created_at)}</dd>{/if}
+				<dt>Updated</dt><dd>{when(d.updated_at)}</dd>
+				{#if d.closed_at}<dt>Closed</dt><dd>{when(d.closed_at)}{d.close_reason ? `: ${d.close_reason}` : ''}</dd>{/if}
+			</dl>
+		</header>
+
+		<section>
+			<h4>Points at</h4>
+			{#each d.refs as r (r.set + r.ref + r.role)}
+				<div class="ref" title={r.drift !== 'current' ? `${r.drift}: ${driftText[r.drift]}` : 'up to date with the design'}>
+					<a href={refURL(r)}>{r.set === set ? '' : `${r.set}: `}{r.path}{r.heading ? ` › ${r.heading}` : r.section ? ` #${r.section}` : ''}</a>
+					{#if r.role !== 'spec'}<span class="muted">{r.role}</span>{/if}
+					{#if r.drift !== 'current'}
+						<span class="drift">{r.drift === 'orphaned' ? 'gone' : `⟲ ${r.drift}`}</span>
+						{#if r.docver_sha && r.drift !== 'orphaned'}<a class="cmp" href={compareURL(r)}>Compare</a>{/if}
+					{/if}
+					{#if r.item}<div class="muted item">item: {r.item}</div>{/if}
+				</div>
+			{:else}
+				<p class="muted">Nothing in docver: unplanned work.</p>
+			{/each}
+		</section>
+
+		{#if d.description}<section><h4>Description</h4><p class="text">{d.description}</p></section>{/if}
+		{#if d.acceptance}<section><h4>Acceptance</h4><p class="text">{d.acceptance}</p></section>{/if}
+		{#if d.design}<section><h4>Design</h4><p class="text">{d.design}</p></section>{/if}
+
+		{#if groups.length}
+			<section>
+				<h4>Dependencies</h4>
+				{#each groups as g (g.label)}
+					<div class="dep-group">
+						<div class="muted dl">{g.label}</div>
+						{#each g.edges as e (e.id + e.type)}
+							<button class="dep {e.status ?? ''}" disabled={!onOpen} onclick={() => onOpen?.(d!.database, e.id)} title="{e.id}{e.status ? ` · ${statusText[e.status] ?? e.status}` : ''}{e.ready ? ' · ready' : ''}">
+								<span class="g">{e.status ? glyph(e.status) : '?'}</span>
+								<span class="t">{e.title ?? e.id}</span>
+								<code>{e.id}</code>
+							</button>
+						{/each}
+					</div>
+				{/each}
+			</section>
+		{/if}
+
+		{#if d.notes}<section><h4>Notes</h4><p class="text">{d.notes}</p></section>{/if}
+		<section>
+			<h4>Comments{d.comments.length ? ` (${d.comments.length})` : ''}</h4>
+			{#each comments as c, i (i)}
+				<div class="comment"><div class="muted">{c.author} · {when(c.created_at)}</div><p class="text">{c.text}</p></div>
+			{:else}
+				<p class="muted">{d.live ? 'No comments.' : 'Not available now.'}</p>
+			{/each}
+			{#if d.comments.length > 5}<button class="link" onclick={() => (allComments = !allComments)}>{allComments ? 'Fewer' : `All ${d.comments.length}`}</button>{/if}
+		</section>
+		{#if !d.live}<p class="muted stale" title={d.live_error}>Notes and comments couldn't be read from beads just now; the rest is as of {d.source.read_at?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.</p>{/if}
+
+		<section class="actions">
+			<h4>Commands</h4>
+			{#each [['show', `bd show ${d.id}`], ['claim', `bd update ${d.id} --claim`], ['close', `bd close ${d.id} --reason "…"`]] as [k, cmd] (k)}
+				<button class="cmd" onclick={() => copy(k, cmd)} title="Copy"><code>{cmd}</code><span class="muted">{copied === k ? 'copied' : 'copy'}</span></button>
+			{/each}
+		</section>
+	{/if}
+</div>
+
+<style>
+	.bead-view { padding: 0 0.1rem; }
+	.top { display: flex; justify-content: space-between; margin-bottom: 0.4rem; }
+	.top button { border: 0; background: none; padding: 0.1rem 0.2rem; color: var(--muted); }
+	.top button:hover { color: var(--fg); }
+	h3.title { font-size: 0.95rem; margin: 0 0 0.3rem; line-height: 1.3; }
+	h3.title.closed { color: var(--muted); }
+	.g { display: inline-block; width: 1rem; text-align: center; }
+	.title.in_progress .g, .dep.in_progress .g { color: #d29922; }
+	.title.closed .g, .dep.closed .g { color: #2da44e; }
+	.title.blocked .g, .dep.blocked .g { color: #cf222e; }
+	.facts { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
+	.facts span { border: 1px solid var(--line); border-radius: 999px; padding: 0 0.45rem; font-size: 0.72rem; }
+	.facts .ready { border-color: #2da44e; color: #2da44e; }
+	.facts .label { background: var(--line); }
+	.dates { display: grid; grid-template-columns: auto 1fr; gap: 0 0.5rem; margin: 0.4rem 0 0; font-size: 0.72rem; }
+	.dates dd { margin: 0; }
+	section { margin-top: 0.9rem; }
+	h4 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 0.25rem; }
+	.ref { padding: 0.1rem 0; }
+	.ref a { overflow-wrap: anywhere; }
+	.ref .drift { color: #cf222e; font-size: 0.72rem; margin-left: 0.3rem; }
+	.ref .cmp { font-size: 0.72rem; margin-left: 0.3rem; }
+	.item { font-size: 0.72rem; }
+	.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+	.dep-group { margin-bottom: 0.3rem; }
+	.dl { font-size: 0.72rem; }
+	button.dep { display: flex; width: 100%; gap: 0.3rem; align-items: baseline; border: 0; background: none; padding: 0.1rem 0.2rem; text-align: left; color: var(--fg); border-radius: var(--radius); }
+	button.dep:hover:not(:disabled) { background: var(--line); }
+	button.dep .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	button.dep.closed .t { color: var(--muted); text-decoration: line-through; }
+	button.dep code, .facts code { font-size: 0.72rem; color: var(--muted); }
+	.comment { margin-bottom: 0.5rem; }
+	.comment .muted { font-size: 0.72rem; }
+	.stale { font-size: 0.72rem; }
+	button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; }
+	button.cmd { display: flex; width: 100%; justify-content: space-between; gap: 0.4rem; border: 1px solid var(--line); background: none; border-radius: var(--radius); padding: 0.2rem 0.4rem; margin-bottom: 0.25rem; text-align: left; }
+	button.cmd code { font-size: 0.72rem; overflow-wrap: anywhere; }
+	button.cmd:hover { border-color: var(--muted); }
+	@media (pointer: coarse) {
+		button.dep { padding: 0.35rem 0.2rem; }
+	}
+</style>

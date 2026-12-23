@@ -1,5 +1,5 @@
 // The editor's calls to docver, through the app's same-origin /api proxy.
-import type { DocBeads } from '../beads.js';
+import type { DocBeads, BeadDetail, BeadPrefix } from '../beads.js';
 export class HttpError extends Error {
 	constructor(
 		public status: number,
@@ -134,6 +134,14 @@ export function makeClient(set: string, branch: string) {
 		/** Every bead of the set: those pointing into it and those of its databases pointing nowhere. */
 		async setBeads() {
 			return (await call<DocBeads>('GET', `/sets/${s}/beads?linked=any`)).body;
+		},
+		/** One bead in detail: its references, edges both ways, and bd show's text and comments. */
+		async bead(database: string, id: string) {
+			return (await call<BeadDetail>('GET', `/beads/${encodeURIComponent(database)}/${encodeURIComponent(id)}`)).body;
+		},
+		/** Each beads database's id prefix. */
+		async beadPrefixes() {
+			return (await call<{ prefixes: BeadPrefix[] }>('GET', `/beads/prefixes`)).body.prefixes;
 		},
 		async backlinks(path: string) {
 			return (await call<{ backlinks: any[] }>('GET', `/sets/${s}/backlinks?path=${encodeURIComponent(path)}`)).body.backlinks;

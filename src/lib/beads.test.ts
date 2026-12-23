@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -78,5 +78,28 @@ describe('the Beads tab', () => {
 		expect(groupBeads([c1, c1b], 'flat', 'priority')[0].beads).toHaveLength(1);
 		expect(groupBeads([c1, { ...b('z', 'plan') }], 'section', 'priority', { slugs: ['plan', 's'], headings: { plan: 'Plan' } }).map((g) => g.label)).toEqual(['Plan', '#s']);
 		expect(tabCount([c1, c1b, { ...sub, status: 'closed' }])).toEqual({ closed: 1, total: 2 });
+	});
+});
+
+describe('the bead view', () => {
+	it('finds a bead\'s database by its prefix, the longest first', () => {
+		const ps = [{ database: 'docver', prefix: 'dv' }, { database: 'web', prefix: 'dw' }, { database: 'webx', prefix: 'dw-x' }];
+		expect(databaseFor('dw-aij.3', ps)).toBe('web');
+		expect(databaseFor('DV-a1b', ps)).toBe('docver');
+		expect(databaseFor('dw-x-abc', ps)).toBe('webx');
+		expect(databaseFor('zz-abc', ps)).toBeNull();
+		expect(databaseFor('dvx-abc', ps)).toBeNull();
+	});
+	it('lists edges by kind, both ways', () => {
+		const g = depGroups({
+			depends_on: [{ id: 'e', type: 'parent-child' }, { id: 'k', type: 'blocks' }, { id: 'r', type: 'related' }, { id: 's', type: 'supersedes' }],
+			dependents: [{ id: 'c', type: 'blocks' }, { id: 'f', type: 'discovered-from' }]
+		});
+		expect(g.map((x) => `${x.label}:${x.edges.map((e) => e.id).join(',')}`)).toEqual(['Blocked by:k', 'Blocks:c', 'Parent:e', 'Discovered here:f', 'Related:r', 'Other:s']);
+	});
+	it('reads ?bead=', () => {
+		expect(beadParam(new URLSearchParams('bead=dw-aij.3'))).toBe('dw-aij.3');
+		expect(beadParam(new URLSearchParams('bead=<b>'))).toBeNull();
+		expect(beadParam(new URLSearchParams(''))).toBeNull();
 	});
 });

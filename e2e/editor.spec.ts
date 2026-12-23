@@ -558,6 +558,35 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await expect(panel.locator('.bead', { hasText: 'Tidy the build' })).toBeVisible();
 	await panel.getByRole('radio', { name: 'This document' }).click();
 	await expect(panel.locator('.bead', { hasText: 'Tidy the build' })).toHaveCount(0);
+	// A row opens the bead view: text, labels, dependencies both ways; ?bead= in the URL.
+	await panel.locator('.bead', { hasText: 'Refunds' }).getByRole('button', { name: /Refunds/ }).click();
+	const view = page.locator('aside.side .bead-view');
+	await expect(view.locator('h3')).toContainText('Refunds');
+	await expect(view).toContainText('Refund a payment, whole or in part.');
+	await expect(view.locator('.facts')).toContainText('payments');
+	await expect(view).toContainText('spec/design.md › Checkout');
+	await expect(page).toHaveURL(/[?&]bead=dv-ref/);
+	await expect(view.locator('.dep-group', { hasText: 'Blocked by' })).toContainText('Take payments');
+	// A dependency opens that bead, which shows the edge the other way.
+	await view.locator('.dep-group', { hasText: 'Blocked by' }).getByRole('button', { name: /Take payments/ }).click();
+	await expect(view.locator('h3')).toContainText('Take payments');
+	await expect(view.locator('.dep-group', { hasText: 'Blocks' })).toContainText('Refunds');
+	await expect(page).toHaveURL(/[?&]bead=dv-pay/);
+	// Back to the list; ?bead= goes.
+	await view.getByRole('button', { name: 'Back to the list' }).click();
+	await expect(panel.locator('.bead')).toHaveCount(4);
+	await expect(page).not.toHaveURL(/bead=/);
+	// ?bead= on a document URL opens it, and /b/<id> lands on its section with it open.
+	await page.goto('/s/library/edit/spec/design.md?bead=dv-ref');
+	await expect(view.locator('h3')).toContainText('Refunds');
+	await page.goto('/b/dv-pay');
+	await expect(page).toHaveURL(/\/s\/library\/edit\/spec\/design\.md\?bead=dv-pay#checkout$/);
+	await expect(view.locator('h3')).toContainText('Take payments');
+	// A bead pointing nowhere has a page of its own.
+	await page.goto('/b/dv-loose');
+	await expect(page.locator('main .bead-view h3')).toContainText('Tidy the build');
+	await expect(page.locator('main .bead-view')).toContainText('Nothing in docver: unplanned work.');
+	await page.goto('/s/library/edit/spec/design.md');
 	// Links have their own tab.
 	await page.getByRole('tab', { name: 'Links' }).click();
 	await expect(page.locator('aside.side .context h3').first()).toHaveText('Links to');
