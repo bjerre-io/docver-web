@@ -3,7 +3,7 @@
 	// every change goes to the local buffer at once, to a draft on the server a second
 	// after typing stops (at most every 5 s while typing), and into git when committed
 	// (Mod-s, submitting a round, or docver's autosave after 10 idle minutes).
-	import { onMount, onDestroy, untrack } from 'svelte';
+	import { onMount, onDestroy, untrack, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { EditorView } from '@codemirror/view';
 	import { EditorState, Compartment } from '@codemirror/state';
@@ -27,9 +27,10 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
-	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, beadIdRegex, beadIndex, type Bead, type BeadPrefix, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
+	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, beadIdRegex, beadIndex, viewParam, type Bead, type BeadPrefix, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
 	import { beadChips, beadLinks } from './beadChips.js';
 	import BeadPop from '../components/BeadPop.svelte';
+	import DocBoard from './DocBoard.svelte';
 	import { ago, short, editURL, viewURL } from '../format.js';
 
 	interface Props {
@@ -439,8 +440,26 @@
 	let beadFilter: BeadFilter = $state(parseFilter(page.url.searchParams));
 	// The bead open in the Beads tab: ?bead=<id> in the URL, its database found by prefix.
 	let openBead: { database: string; id: string } | null = $state(null);
+	// Doc | Board in the middle column (docver changes/bead-boards.md, 5): `?view=board`,
+	// kept from document to document. Full width folds the tree and the panel away.
+	let docView: 'doc' | 'board' = $state(viewParam(page.url.searchParams));
+	let fullWidth = $state(false);
+	async function setView(v: 'doc' | 'board', at?: string) {
+		docView = v;
+		if (v === 'doc') fullWidth = false;
+		writeURL();
+		if (v !== 'doc' || at === undefined) return;
+		await tick();
+		requestAnimationFrame(() => {
+			view?.requestMeasure();
+			const h = headings.find((x) => x.slug === at);
+			toLine(h ? h.line : 0);
+		});
+	}
 	function writeURL() {
 		const q = writeFilter(beadFilter, new URL(location.href).searchParams);
+		if (docView === 'board') q.set('view', 'board');
+		else q.delete('view');
 		if (openBead) q.set('bead', openBead.id);
 		else q.delete('bead');
 		const qs = q.toString();
@@ -525,6 +544,7 @@
 	let historyTick = $state(0);
 	let diffing: string | null = $state(null); // what the editor's text is compared with
 	let viewing: (Commit & { content: string; html: string; latest: boolean }) | null = $state(null);
+	const boardOn = $derived(docView === 'board' && !viewing); // a version shown wins
 	function diffWith(label: string, original: string) {
 		if (status === 'conflict') return;
 		view.dispatch({ effects: merge.reconfigure(unifiedMergeView({ original, mergeControls: true, highlightChanges: true })) });
@@ -871,6 +891,13 @@
 			<button onclick={() => (running = !running)} class:on={running} title="Record a run of this procedure under Runs">Record run…</button>
 			{#if meta[path]?.last_result}<span class="small run {meta[path].last_result}">last run {meta[path].last_result}, {meta[path].last_run?.slice(0, 10)}</span>{/if}
 		{/if}
+		{#if docBeads}
+			<div class="seg view-seg" title="The document, or its beads as a board">
+				<button class:on={docView === 'doc'} aria-pressed={docView === 'doc'} onclick={() => setView('doc')}>Doc</button>
+				<button class:on={docView === 'board'} aria-pressed={docView === 'board'} onclick={() => setView('board')}>Board</button>
+			</div>
+			{#if boardOn}<button class="full-btn" class:on={fullWidth} aria-pressed={fullWidth} onclick={() => (fullWidth = !fullWidth)} title="Fold the documents list and the panel away">Full width</button>{/if}
+		{/if}
 		<span class="spacer"></span>
 		{#if committedNote}<span class="ok small">{committedNote}</span>{/if}
 		<div class="seg" title="How the editor shows the text">
@@ -946,13 +973,18 @@
 		<div class="bar notice small">{othersHere.map((o) => o.username).join(', ')} {othersHere.length === 1 ? 'is' : 'are'} editing this document too (saved {ago(othersHere[0].updated_at)}).</div>
 	{/if}
 
-	<div class="body" class:split={mode === 'split'}>
+	<div class="body" class:split={mode === 'split' && !boardOn} class:full={boardOn && fullWidth}>
 		<div class="tree-wrap" class:open={drawer === 'tree'}>
-		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} onDrop={dropDoc}
+		<Tree set={set.slug} {branch} paths={allPaths().filter((p) => p !== ORDER_FILE)} current={path} mine={myDrafts.filter((p) => p !== ORDER_FILE)} {others} {titles} {meta} {uncovered} beads={setBeads} {order} onDrop={dropDoc} query={docView === 'board' ? 'view=board' : ''}
 			canOrganize={branch === 'main' && set.policy?.editing !== 'reviewed' && set.kind === 'project'}
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		</div>
-		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
+		<div class="editor" class:formatted class:hidden={!!viewing || boardOn} bind:this={host}></div>
+		{#if boardOn}
+			<DocBoard beads={docBeads?.beads ?? []} filter={beadFilter} {headings} open={openBead?.id ?? null}
+				onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }}
+				onSection={(slug) => setView('doc', slug)} onClearFilter={() => setBeadFilter(parseFilter(new URLSearchParams()))} />
+		{/if}
 		<BeadPop root={host} find={findBead} section={(slug) => (docBeads?.beads ?? []).filter((b) => b.section === slug)}
 			loadDetail={(db, id) => client.bead(db, id)} onOpen={(b) => showBead({ database: b.database, id: b.id })} />
 		{#if viewing}
@@ -968,7 +1000,7 @@
 				<div class="vdoc"><Doc html={viewing.html} /></div>
 			</div>
 		{/if}
-		{#if mode === 'split'}
+		{#if mode === 'split' && !boardOn}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="preview-pane" bind:this={pane} onscroll={previewScrolled} onclick={previewClick}>
 				<Doc {html} bind:el={docEl} />
@@ -1051,6 +1083,9 @@
 	.pill { border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; }
 	.pill.dirty { border-color: var(--warn); color: var(--warn); }
 	.editor.hidden { display: none; }
+	/* Full width (board only): the middle column takes the row. */
+	.body.full { grid-template-columns: minmax(0, 1fr); }
+	.body.full .tree-wrap, .body.full .side { display: none; }
 	.version { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg2); }
 	.vbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.4rem 1rem; border-bottom: 1px solid var(--line); background: var(--bg); }
 	.vdoc { overflow: auto; padding: 1.2rem 1.6rem 40vh; }
@@ -1085,7 +1120,7 @@
 	/* Phones: one column. The documents list is a drawer from the left; side by side is off. */
 	@media (max-width: 760px) {
 		.body, .body.split { grid-template-columns: minmax(0, 1fr); }
-		.preview-pane, .split-btn, .path, .pill { display: none; }
+		.preview-pane, .split-btn, .path, .pill, .full-btn { display: none; }
 		.body.split .editor { border-right: 0; }
 		.tree-btn { display: inline-flex; padding: 0.2rem 0.55rem; }
 		.tree-wrap {

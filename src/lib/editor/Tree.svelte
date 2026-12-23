@@ -8,6 +8,8 @@
 	import { isClosed, stageLabel } from '../work.js';
 	import type { DocMeta } from './client.js';
 	interface Props {
+		/** Kept on document links, e.g. view=board (the board follows from document to document). */
+		query?: string;
 		set: string;
 		branch: string;
 		paths: string[];
@@ -29,7 +31,8 @@
 		beads?: Record<string, BeadCounts>;
 		onDrop: (from: string, dir: string, before: string | null, shown: string[]) => void;
 	}
-	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop, meta, uncovered, beads = {} }: Props = $props();
+	let { set, branch, paths, current, mine, others, titles, onNew, onMove, onDelete, canOrganize, onOrganize, order, onDrop, meta, uncovered, beads = {}, query = '' }: Props = $props();
+	const href = (p: string) => editURL(set, branch, p) + (query ? '?' + query : '');
 	let showClosed = $state(false);
 	const closedCount = $derived(paths.filter((p) => p.startsWith('changes/') && isClosed(meta[p]?.stage)).length);
 	let showUncovered = $state(false);
@@ -200,7 +203,7 @@
 			style="padding-left:{depth * 0.8 + 0.9}rem" draggable="true" data-file={p}
 			ondragstart={(e) => { dragging = p; e.dataTransfer?.setData('text/plain', p); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
 			ondragend={() => (dragging = over = null)} ondragover={(e) => overFile(e, p)} ondrop={(e) => dropOnFile(e, p)}>
-			<a href={editURL(set, branch, p)} title={p}>{label(p)}</a>
+			<a href={href(p)} title={p}>{label(p)}</a>
 			{#if p.startsWith('changes/') && meta[p]?.stage}<span class="stage {meta[p].stage}" title="Stage">{stageLabel(meta[p].stage ?? '')}</span>{/if}
 			{#if beads[p]?.total}<span class="beads" title="Beads: {beads[p].closed} of {beads[p].total} closed, {beads[p].in_progress} in progress{beads[p].drifted ? `; ${beads[p].drifted} behind the design` : ''}">{beads[p].closed}/{beads[p].total}{#if beads[p].drifted} ⟲{/if}</span>{/if}
 			{#if p.startsWith('qa/') && meta[p]?.last_result}<span class="run {meta[p].last_result}" title="Last run {meta[p].last_run?.slice(0, 10)}: {meta[p].last_result}">{meta[p].last_result === 'pass' ? '✓' : meta[p].last_result === 'fail' ? '✗' : '!'}</span>{/if}

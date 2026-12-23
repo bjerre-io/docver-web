@@ -409,3 +409,31 @@ export function beadIndex(beads: Bead[]): Map<string, Bead> {
 	for (const b of beads) if (!m.has(b.id.toLowerCase())) m.set(b.id.toLowerCase(), b);
 	return m;
 }
+
+// The document board (docver changes/bead-boards.md, 5): Lists in columns by where a
+// bead stands. Ready = open and in bd ready; any other bd status counts as open.
+export const BOARD_COLUMNS = [
+	{ id: 'ready', label: 'Ready' },
+	{ id: 'in_progress', label: 'In progress' },
+	{ id: 'blocked', label: 'Blocked' },
+	{ id: 'open', label: 'Open' },
+	{ id: 'closed', label: 'Closed' }
+] as const;
+export type BoardColumn = (typeof BOARD_COLUMNS)[number]['id'];
+
+export function boardColumn(b: Bead): BoardColumn {
+	const s = statusOf(b);
+	if (s === 'open') return b.ready ? 'ready' : 'open';
+	return s as BoardColumn;
+}
+
+/** The board's beads by column: the filters apply, except status and ready (the columns are those). */
+export function boardColumns(beads: Bead[], f: BeadFilter): Record<BoardColumn, Bead[]> {
+	const all = { ...f, status: [...STATUSES], ready: false };
+	const out = Object.fromEntries(BOARD_COLUMNS.map((c) => [c.id, [] as Bead[]])) as Record<BoardColumn, Bead[]>;
+	for (const b of sortBeads(uniqueBeads(beads), f.sort)) if (matches(b, all)) out[boardColumn(b)].push(b);
+	return out;
+}
+
+/** `?view=board` on an editor URL. */
+export const viewParam = (q: Pick<URLSearchParams, 'get'>): 'doc' | 'board' => (q.get('view') === 'board' ? 'board' : 'doc');

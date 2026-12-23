@@ -54,6 +54,15 @@ test.describe('phone', () => {
 		await expect(page).toHaveURL(/\/edit\/spec\/design\.md\?bead=dv-pay/);
 	});
 
+	test('the document board scrolls sideways inside itself, not the page', async ({ page }) => {
+		await page.goto('/s/library/edit/spec/design.md?view=board');
+		const board = page.locator('.board');
+		await expect(board.locator('.col.in_progress')).toContainText('Take payments');
+		await noSideScroll(page);
+		expect(await board.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+		await expect(page.getByRole('button', { name: 'Full width' })).toBeHidden();
+	});
+
 	test('pages fit the screen', async ({ page }) => {
 		for (const url of ['/sets', '/s/demo', '/s/demo/history', '/s/demo/changes/1', '/search?q=design', '/s/library/view/spec/design.md', '/s/library/edit/spec/design.md']) {
 			await page.goto(url);

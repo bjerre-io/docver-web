@@ -621,6 +621,31 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await expect(pop).toContainText('Take payments');
 	await page.mouse.move(0, 0);
 	await expect(pop).toHaveCount(0);
+	// Doc | Board: the board replaces the document in the middle column, the tree and the
+	// panel stay; ?view=board survives a reload and follows the tree's links.
+	await page.getByRole('button', { name: 'Board', exact: true }).click();
+	await expect(page).toHaveURL(/[?&]view=board/);
+	const board = page.locator('.board');
+	await expect(board.locator('.col.ready')).toContainText('Refunds');
+	await expect(board.locator('.col.in_progress')).toContainText('Take payments');
+	await expect(board.locator('.col.closed .card')).toHaveCount(2);
+	await expect(page.locator('.editor')).toBeHidden();
+	await page.reload();
+	await expect(page.locator('.board .col.ready')).toContainText('Refunds');
+	await expect(page.locator('.tree a[title="spec/design.md"]')).toHaveAttribute('href', /\?view=board$/);
+	await board.locator('.card', { hasText: 'Refunds' }).locator('button.main').click();
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
+	await expect(board.locator('.card.open')).toContainText('Refunds');
+	await page.getByRole('button', { name: 'Full width' }).click();
+	await expect(page.locator('aside.side')).toBeHidden();
+	await expect(page.locator('.tree')).toBeHidden();
+	await page.getByRole('button', { name: 'Full width' }).click();
+	await expect(page.locator('aside.side')).toBeVisible();
+	// A card's section label goes back to the document at that heading.
+	await board.locator('.card', { hasText: 'Take payments' }).locator('button.sec').click();
+	await expect(page).not.toHaveURL(/view=board/);
+	await expect(page.locator('.editor')).toBeVisible();
+	await expect(page.locator('.cm-activeLine')).toContainText('Checkout');
 	// The sidebar: 2 of 4 closed, behind the design.
 	await expect(page.locator('.beads', { hasText: '2/4' })).toContainText('⟲');
 	// The read view has the chip too.

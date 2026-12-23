@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { boardColumns, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -124,5 +124,28 @@ describe('bead ids in text', () => {
 		expect(beadTarget(' bead: dv-a1b ')).toBe('dv-a1b');
 		expect(beadTarget('spec/beads')).toBeNull();
 		expect(beadTarget('bead:not an id')).toBeNull();
+	});
+});
+
+describe('document board', () => {
+	it('puts beads in columns by where they stand; filters apply except status', () => {
+		const ready = { ...b('a-1', 's'), ready: true };
+		const hooked = b('a-2', 's', 'hooked');
+		const deferred = b('a-3', 's', 'deferred');
+		const bug = { ...b('a-4', 's', 'blocked'), issue_type: 'bug' };
+		const done = b('a-5', 's', 'closed');
+		const all = [ready, hooked, deferred, bug, done, ready]; // a bead with two references counts once
+		const f = parseFilter(new URLSearchParams()); // open + in progress by default
+		const c = boardColumns(all, f);
+		expect(Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.map((x) => x.id)]))).toEqual({
+			ready: ['a-1'], in_progress: ['a-2'], blocked: ['a-4'], open: ['a-3'], closed: ['a-5']
+		});
+		expect(boardColumns(all, parseFilter(new URLSearchParams('btype=bug'))).blocked.map((x) => x.id)).toEqual(['a-4']);
+		expect(boardColumns(all, parseFilter(new URLSearchParams('btype=bug'))).ready).toEqual([]);
+	});
+	it('reads ?view=board', () => {
+		expect(viewParam(new URLSearchParams('view=board'))).toBe('board');
+		expect(viewParam(new URLSearchParams('view=x'))).toBe('doc');
+		expect(viewParam(new URLSearchParams())).toBe('doc');
 	});
 });
