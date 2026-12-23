@@ -148,8 +148,10 @@ test.describe('phone', () => {
 		await longPressDrag(page, row('spec/tt-two.md'), nav.locator('.head', { hasText: 'Research' }), { x: 30, y: 8 });
 		await expect.poll(async () => (await api('GET', '/sets/library/files/research/tt-two.md?ref=main')).status, { timeout: 15_000 }).toBe(200);
 
-		// A plain tap still opens a document.
+		// A plain tap still opens a document (once the tree shows the move: until then
+		// it is being drawn again, and a tap can land on a row on its way out).
 		await openTree();
+		await expect(row('research/tt-two.md')).toBeVisible();
 		await row('spec/tt-one.md').locator('a').tap();
 		await expect(page).toHaveURL(/spec\/tt-one\.md/);
 	});
