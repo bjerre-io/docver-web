@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { beadGaps, epicSummaries, projectLanes, boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -160,5 +160,32 @@ describe('document board', () => {
 		expect(viewParam(new URLSearchParams('view=board'))).toBe('board');
 		expect(viewParam(new URLSearchParams('view=x'))).toBe('doc');
 		expect(viewParam(new URLSearchParams())).toBe('doc');
+	});
+});
+
+describe('project board', () => {
+	const epic = { ...b('p-1', ''), issue_type: 'epic', title: 'Caching', path: 'changes/c.md', ref: 'docver:s/changes/c.md' };
+	const linked = { ref: 'docver:s/spec/x.md#s' };
+	const done = { ...b('p-1.1', 's', 'closed'), ...linked, parent: 'p-1' };
+	const ready = { ...b('p-1.2', 's'), ...linked, parent: 'p-1', ready: true, assignee: 'dan' };
+	const waiting = { ...b('p-1.3', 's', 'open', 'changed'), ...linked, parent: 'p-1', path: 'spec/y.md' };
+	const loose = { ...b('p-2', ''), ref: '', path: '', role: '' as const, drift: '' as const };
+	const all = [epic, done, ready, waiting, loose, { ...ready, path: 'spec/y.md' }];
+	const f = parseFilter(new URLSearchParams());
+	const lanes = (by: Parameters<typeof projectLanes>[2]) => projectLanes(all, f, by, { titles: { 'spec/x.md': 'X' } }).map((l) => `${l.label}:${l.n}`);
+	it('lays lanes by epic, document, assignee or none', () => {
+		expect(lanes('epic')).toEqual(['Caching (p-1):3', 'No epic:1']);
+		expect(lanes('doc')).toEqual(['changes/c.md:1', 'X:2', 'spec/y.md:2', 'Not in docver:1']);
+		expect(lanes('who')).toEqual(['dan:1', 'Nobody:4']);
+		expect(lanes('none')).toEqual(['All beads:5']);
+	});
+	it('sums each epic’s progress', () => {
+		const [s] = epicSummaries(all);
+		expect([s.total, s.closed, s.ready, s.waiting, s.drift, s.path]).toEqual([3, 1, 1, 1, 1, 'changes/c.md']);
+	});
+	it('finds the gaps', () => {
+		const g = beadGaps(all);
+		expect(g.unlinked.map((x) => x.id)).toEqual(['p-2']);
+		expect(g.rebase.map((x) => x.id)).toEqual(['p-1.3']);
 	});
 });

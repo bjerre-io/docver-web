@@ -73,7 +73,7 @@ test.describe('phone', () => {
 	});
 
 	test('pages fit the screen', async ({ page }) => {
-		for (const url of ['/sets', '/s/demo', '/s/demo/history', '/s/demo/changes/1', '/search?q=design', '/s/library/view/spec/design.md', '/s/library/edit/spec/design.md']) {
+		for (const url of ['/s/library/board', '/s/library/board?pview=epics', '/s/library/board?pview=gaps', '/sets', '/s/demo', '/s/demo/history', '/s/demo/changes/1', '/search?q=design', '/s/library/view/spec/design.md', '/s/library/edit/spec/design.md']) {
 			await page.goto(url);
 			await page.waitForLoadState('networkidle');
 			await noSideScroll(page);

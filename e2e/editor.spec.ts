@@ -705,3 +705,44 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await page.getByRole('link', { name: /spec\/design\.md › Checkout/ }).click();
 	await expect(page).toHaveURL(/\/view\/spec\/design\.md#checkout$/);
 });
+
+test('the project board: lanes by epic or document, epics with progress, gaps, a bead beside it', async ({ page }) => {
+	await page.goto('/s/library/board');
+	await page.waitForLoadState('networkidle'); // the cards are server-rendered: wait for the page to take clicks
+	const board = page.locator('.board');
+	// By epic: Payments (its three Checkout beads), then the rest.
+	await expect(board.locator('.lane-head .sec')).toHaveText(['Payments (dv-epic)', 'No epic']);
+	await expect(board.locator('.col-head.open')).toContainText('0'); // the epic is the lane, not a card
+	await expect(board.getByLabel('Payments (dv-epic): Ready')).toContainText('Refunds');
+	await expect(board.getByLabel('Payments (dv-epic): In progress')).toContainText('Take payments');
+	await expect(board.getByLabel('No epic: Ready')).toContainText('Tidy the build');
+	// A card opens the bead beside the board; ?bead= survives a reload.
+	await board.locator('.card', { hasText: 'Take payments' }).locator('button.main').click();
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Take payments');
+	await expect(page).toHaveURL(/[?&]bead=dv-pay/);
+	await page.reload();
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Take payments');
+	// By document: its title links to it; beads pointing nowhere last.
+	await page.getByLabel('Lanes').selectOption('doc');
+	await expect(page).toHaveURL(/plane=doc/);
+	await expect(board.locator('.lane-head .sec')).toHaveText(['Library design', 'Not in docver']);
+	await expect(board.locator('.lane-head a.sec')).toHaveAttribute('href', '/s/library/edit/spec/design.md');
+	// Filters apply; the count says what they hide.
+	await page.getByLabel('Filter by id or title').fill('refund');
+	await expect(board.locator('.card')).toHaveCount(1);
+	await expect(board).toContainText('5 hidden by the filters');
+	await board.getByRole('button', { name: 'clear' }).click();
+	await expect(board.locator('.card')).toHaveCount(6);
+	// Epics: progress, what's ready, drift.
+	await page.getByRole('button', { name: /^Epics/ }).click();
+	await expect(page).toHaveURL(/pview=epics/);
+	const epic = page.getByRole('region', { name: 'Epic Payments' });
+	await expect(epic.locator('.facts')).toContainText('1/3 closed');
+	await expect(epic.locator('.facts')).toContainText('1 ready');
+	await expect(epic.locator('.facts')).toContainText(/⟲ [12]/); // dv-ref changed; dv-pay is behind once the bead test edits the document
+	// Gaps: unplanned work and what needs a look.
+	await page.getByRole('button', { name: /^Gaps/ }).click();
+	await expect(page.getByRole('region', { name: 'Unplanned work' })).toContainText('Tidy the build');
+	await expect(page.getByRole('region', { name: 'Unplanned work' })).not.toContainText('Payments');
+	await expect(page.getByRole('region', { name: 'Needs a look' })).toContainText('Refunds');
+});

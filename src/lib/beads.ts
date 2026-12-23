@@ -449,3 +449,100 @@ export function boardLanes(beads: Bead[], f: BeadFilter, slugs: string[]): { sec
 		})
 		.filter((l) => l.n > 0);
 }
+
+// The project board (docver changes/bead-boards.md, 6): every bead of the set's
+// databases in the same columns, with swimlanes by epic, document or assignee; the
+// epics with their progress; and the gaps.
+
+export interface Lane {
+	key: string;
+	label: string;
+	cols: Record<BoardColumn, Bead[]>;
+	n: number;
+	gone?: boolean; // a section whose heading is gone
+	section?: string; // the document board's lanes
+	href?: string; // where the lane's label goes
+}
+export type LaneBy = 'epic' | 'doc' | 'who' | 'none';
+export const LANES: { id: LaneBy; label: string }[] = [
+	{ id: 'epic', label: 'Epic' },
+	{ id: 'doc', label: 'Document' },
+	{ id: 'who', label: 'Assignee' },
+	{ id: 'none', label: 'None' }
+];
+
+const isEpic = (b: Bead) => b.issue_type === 'epic';
+
+function lane(key: string, label: string, beads: Bead[], f: BeadFilter, more: Partial<Lane> = {}): Lane {
+	const cols = boardColumns(beads, f);
+	return { key, label, cols, n: BOARD_COLUMNS.reduce((n, c) => n + cols[c.id].length, 0), ...more };
+}
+
+/** The project board's lanes: by epic (each epic's children; the epics are the lanes,
+ * open ones first by priority; then "No epic"), by document (a bead in two documents
+ * is in both; "Not in docver" last), by assignee ("Nobody" last), or one lane. Lanes
+ * the filters empty are left out. */
+export function projectLanes(beads: Bead[], f: BeadFilter, by: LaneBy, ctx: { titles?: Record<string, string>; docURL?: (path: string) => string } = {}): Lane[] {
+	const one = uniqueBeads(beads);
+	let lanes: Lane[];
+	if (by === 'epic') {
+		const epics = one.filter(isEpic);
+		const ids = new Set(epics.map(key));
+		const by = new Map<string, Bead[]>();
+		for (const b of one) {
+			if (isEpic(b)) continue;
+			const k = b.parent && ids.has(b.database + ' ' + b.parent) ? b.database + ' ' + b.parent : '';
+			by.set(k, [...(by.get(k) ?? []), b]);
+		}
+		const order = [...epics].sort((a, b) => Number(a.status === 'closed') - Number(b.status === 'closed') || (a.priority ?? 9) - (b.priority ?? 9) || a.id.localeCompare(b.id));
+		lanes = order.map((e) => lane(key(e), `${e.title} (${e.id})`, by.get(key(e)) ?? [], f, { href: e.ref && ctx.docURL ? ctx.docURL(e.path) : undefined }));
+		lanes.push(lane('', 'No epic', by.get('') ?? [], f));
+	} else if (by === 'doc') {
+		const by = new Map<string, Bead[]>();
+		for (const b of beads) by.set(b.ref ? b.path : '', [...(by.get(b.ref ? b.path : '') ?? []), b]);
+		const paths = [...by.keys()].filter((p) => p).sort();
+		lanes = paths.map((p) => lane(p, ctx.titles?.[p] ?? p, uniqueBeads(by.get(p)!), f, { href: ctx.docURL?.(p) }));
+		lanes.push(lane('', 'Not in docver', by.get('') ?? [], f));
+	} else if (by === 'who') {
+		const by = new Map<string, Bead[]>();
+		for (const b of one) by.set(b.assignee ?? '', [...(by.get(b.assignee ?? '') ?? []), b]);
+		lanes = [...by.keys()].filter((w) => w).sort().map((w) => lane(w, w, by.get(w)!, f));
+		lanes.push(lane('', 'Nobody', by.get('') ?? [], f));
+	} else lanes = [lane('', 'All beads', one, f)];
+	return lanes.filter((l) => l.n > 0);
+}
+
+export interface EpicSummary {
+	epic: Bead;
+	path: string; // its change document ('' when it points nowhere)
+	children: Bead[];
+	total: number;
+	closed: number;
+	inProgress: number;
+	ready: number;
+	waiting: number; // open and not ready, or blocked
+	drift: number;
+}
+/** Each epic with its children's progress: open epics first, by priority. */
+export function epicSummaries(beads: Bead[]): EpicSummary[] {
+	const one = uniqueBeads(beads);
+	return one
+		.filter(isEpic)
+		.map((e) => {
+			const children = one.filter((b) => b.database === e.database && b.parent === e.id);
+			const col = (c: BoardColumn) => children.filter((b) => boardColumn(b) === c).length;
+			return {
+				epic: e, path: e.ref ? e.path : '', children, total: children.length, closed: col('closed'), inProgress: col('in_progress'),
+				ready: col('ready'), waiting: col('open') + col('blocked'), drift: children.filter(needsRebase).length
+			};
+		})
+		.sort((a, b) => Number(a.epic.status === 'closed') - Number(b.epic.status === 'closed') || (a.epic.priority ?? 9) - (b.epic.priority ?? 9) || a.epic.id.localeCompare(b.epic.id));
+}
+
+/** The gaps: open beads that point nowhere in docver (unplanned work, epics aside),
+ * and beads whose design moved on (they need a look). */
+export function beadGaps(beads: Bead[]): { unlinked: Bead[]; rebase: Bead[] } {
+	const one = uniqueBeads(beads);
+	const rebase = uniqueBeads(beads.filter(needsRebase));
+	return { unlinked: one.filter((b) => !b.ref && b.status !== 'closed' && !isEpic(b)), rebase };
+}
