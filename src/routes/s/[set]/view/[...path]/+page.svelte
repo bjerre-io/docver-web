@@ -4,7 +4,7 @@
 	import CopyBar from '#lib/components/CopyBar.svelte';
 	import { short, viewURL, editURL } from '#lib/format.js';
 	import { kindLabel, linkedAs } from '#lib/library.js';
-	import { chip, beadIdRegex, beadIndex } from '#lib/beads.js';
+	import { chip, beadIdRegex, beadIndex, docProgress } from '#lib/beads.js';
 	import { linkBeadIds } from '#lib/beadLinks.js';
 	import BeadPop from '#lib/components/BeadPop.svelte';
 	let { data } = $props();
@@ -47,6 +47,7 @@
 	});
 	// Bead ids in the text link to the bead; every reference opens the same pop-up.
 	const index = $derived(beadIndex([...data.beads, ...data.setBeads]));
+	const progress = $derived(docProgress(data.beads));
 	const findBead = (id: string) => index.get(id.toLowerCase());
 	async function loadDetail(database: string, id: string) {
 		const r = await fetch(`/api/v1/beads/${encodeURIComponent(database)}/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
@@ -60,7 +61,10 @@
 
 <main class="page">
 	<div class="row small">
-		<a href="/s/{set}">{data.set.title}</a> <span class="muted">/</span> <span class="mono">{data.path}</span>
+		<a href="/s/{set}">{data.set.title}</a>
+		{#if data.setBeads.length}<a class="small" href="/s/{set}/board" title="Every bead of the set: lists, graph, epics and gaps">Board</a>{/if}
+		<span class="muted">/</span> <span class="mono">{data.path}</span>
+		{#if data.path.startsWith('changes/') && progress.total}<a class="small" href="/s/{set}/board?pdoc={encodeURIComponent(data.path)}" title="This change's beads on the project board">{progress.closed}/{progress.total} beads</a>{/if}
 		<span class="spacer"></span>
 		<label class="row" style="display:inline-flex">at
 			<select value={data.ref} onchange={(e) => goto(viewURL(set, data.path, e.currentTarget.value))}>

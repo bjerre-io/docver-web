@@ -770,3 +770,22 @@ test('the project board: lanes by epic or document, epics with progress, gaps, a
 	await expect(page.getByRole('region', { name: 'Unplanned work' })).not.toContainText('Payments');
 	await expect(page.getByRole('region', { name: 'Needs a look' })).toContainText('Refunds');
 });
+
+test('board links: the set header opens the project board; ?pdoc= narrows it to one document', async ({ page }) => {
+	await page.goto('/s/library/edit/spec/design.md');
+	await page.waitForLoadState('networkidle');
+	await page.locator('.bar a.board-link').click();
+	await expect(page).toHaveURL(/\/s\/library\/board$/);
+	await page.goto('/s/library/view/spec/design.md');
+	await expect(page.getByRole('link', { name: 'Board', exact: true })).toHaveAttribute('href', '/s/library/board');
+
+	await page.goto('/s/library/board?pdoc=spec/design.md');
+	await page.waitForLoadState('networkidle');
+	const board = page.locator('.board');
+	await expect(page.locator('.chip')).toContainText(/only Library:? design/);
+	await expect(board.locator('.card')).toHaveCount(4); // not Tidy the build
+	await expect(board).not.toContainText('Tidy the build');
+	await page.getByRole('button', { name: 'Show every bead' }).click();
+	await expect(page).not.toHaveURL(/pdoc=/);
+	await expect(board.locator('.card')).toHaveCount(5);
+});

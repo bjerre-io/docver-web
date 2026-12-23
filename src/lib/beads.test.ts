@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beadGaps, epicSummaries, projectLanes, boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { scopeToDoc, docProgress, beadGaps, epicSummaries, projectLanes, boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -187,5 +187,23 @@ describe('project board', () => {
 		const g = beadGaps(all);
 		expect(g.unlinked.map((x) => x.id)).toEqual(['p-2']);
 		expect(g.rebase.map((x) => x.id)).toEqual(['p-1.3']);
+	});
+});
+
+describe('board links', () => {
+	const b = (id: string, more: Partial<Bead> = {}): Bead => ({ database: 'db', id, title: id, status: 'open', issue_type: 'task', ready: false, updated_at: '', ref: '', path: '', section: '', role: '', drift: '', ...more } as Bead);
+	const beads = [
+		b('E', { issue_type: 'epic', path: 'changes/x.md' }),
+		b('a', { parent: 'E', path: 'changes/x.md', status: 'closed' }),
+		b('a', { parent: 'E', path: 'spec/y.md', status: 'closed' }), // a second reference
+		b('c', { parent: 'E' }), // under the epic, pointing nowhere
+		b('d', { path: 'spec/y.md' })
+	];
+	it('scopes the board to a document, its epic and the epic’s beads', () => {
+		expect(scopeToDoc(beads, 'changes/x.md').map((x) => x.id + ':' + x.path)).toEqual(['E:changes/x.md', 'a:changes/x.md', 'a:spec/y.md', 'c:']);
+		expect(scopeToDoc(beads, 'spec/y.md').map((x) => x.id)).toEqual(['a', 'a', 'd']);
+	});
+	it('counts a document’s beads, epics left out', () => {
+		expect(docProgress(scopeToDoc(beads, 'changes/x.md'))).toEqual({ closed: 1, total: 2 });
 	});
 });

@@ -27,7 +27,7 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
-	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, beadIdRegex, beadIndex, viewParam, type Bead, type BeadPrefix, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
+	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, beadIdRegex, beadIndex, viewParam, type Bead, type BeadPrefix, type DocBeads, type BeadCounts, type BeadFilter, docProgress } from '../beads.js';
 	import { beadChips, beadLinks } from './beadChips.js';
 	import BeadPop from '../components/BeadPop.svelte';
 	import DocBoard from './DocBoard.svelte';
@@ -138,6 +138,7 @@
 	// counts per document for the sidebar. null: docver has none or can't say.
 	let docBeads: DocBeads | null = $state(null);
 	let setBeads: Record<string, BeadCounts> = $state({});
+	let hasBeads = $state(false); // the set has a beads database: the Board link shows
 	// Every bead of the set and the known prefixes: bead ids in the text are linked when
 	// they name one (docver changes/bead-boards.md, 3). Loaded once per page.
 	let allBeads: Map<string, Bead> = $state(new Map());
@@ -149,6 +150,7 @@
 			const [d, all] = await Promise.all([client.beads(path), client.beads()]);
 			docBeads = d.sources.length ? d : null;
 			setBeads = all.docs ?? {};
+			hasBeads = all.sources.length > 0;
 		} catch {
 			docBeads = null;
 		}
@@ -881,12 +883,17 @@
 	<div class="bar">
 		<button class="tree-btn" aria-label="Documents" aria-expanded={drawer === 'tree'} onclick={() => (drawer = drawer === 'tree' ? null : 'tree')}>☰</button>
 		<a class="set" href="/s/{set.slug}">{set.title}</a>
+		{#if hasBeads}<a class="board-link small" href="/s/{set.slug}/board" title="Every bead of the set: lists, graph, epics and gaps">Board</a>{/if}
 		<span class="muted">/</span>
 		<b class="title">{titles[path] ?? path}</b>
 		{#if titles[path]}<span class="muted small mono path">{path}</span>{/if}
 		{#if branch !== 'main'}<span class="badge pqa" title="Edits here go to this branch, not to the live documents">branch {branch}</span>{/if}
 		{#if deleted}<span class="badge changes_requested">deleted</span>{/if}
 		<span class="small status {status}" title={base.blob ? 'Builds on ' + short(base.blob) : 'New file'}>{statusText}</span>
+		{#if isChangeDoc && docBeads}
+			{@const p = docProgress(docBeads.beads)}
+			{#if p.total}<a class="small beads-progress" href="/s/{set.slug}/board?pdoc={encodeURIComponent(path)}" title="This change's beads on the project board">{p.closed}/{p.total} beads</a>{/if}
+		{/if}
 		{#if isChangeDoc && workHere}
 			<select class="stage {stage}" value={stage} onchange={(e) => setStage((e.currentTarget as HTMLSelectElement).value)} title="Where this change stands (its status), committed when changed">
 				{#each stages as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
@@ -1163,4 +1170,5 @@
 		.vdoc :global(.doc) { padding: 0.8rem 0.9rem; }
 		.versions .menu { min-width: min(260px, 90vw); }
 	}
+	.board-link, .beads-progress { white-space: nowrap; }
 </style>

@@ -9,9 +9,9 @@
 	import BoardLists from '#lib/components/BoardLists.svelte';
 	import BeadView from '#lib/components/BeadView.svelte';
 	import { editURL } from '#lib/format.js';
-	import type { BeadGraph } from '#lib/beadGraph.js';
+	import { nodeKey, scopeGraph, type BeadGraph } from '#lib/beadGraph.js';
 	import {
-		LANES, beadGaps, epicSummaries, facets, glyph, parseFilter, projectLanes, uniqueBeads, writeFilter, driftText,
+		LANES, scopeToDoc, beadGaps, epicSummaries, facets, glyph, parseFilter, projectLanes, uniqueBeads, writeFilter, driftText,
 		type Bead, type BeadDetail, type BeadFilter, type LaneBy
 	} from '#lib/beads.js';
 	let { data } = $props();
@@ -24,12 +24,14 @@
 	let laneBy: LaneBy = $state((LANES.some((l) => l.id === q0.get('plane')) ? q0.get('plane') : 'epic') as LaneBy);
 	let filter: BeadFilter = $state(parseFilter(q0));
 	let openId: string | null = $state(q0.get('bead'));
+	let pdoc: string | null = $state(q0.get('pdoc')); // one document: its beads, its epic's
 
 	function writeURL() {
 		const q = writeFilter(filter, new URL(location.href).searchParams);
 		view === 'lists' ? q.delete('pview') : q.set('pview', view);
 		laneBy === 'epic' ? q.delete('plane') : q.set('plane', laneBy);
 		openId ? q.set('bead', openId) : q.delete('bead');
+		pdoc ? q.set('pdoc', pdoc) : q.delete('pdoc');
 		const qs = q.toString();
 		replaceState(location.pathname + (qs ? '?' + qs.replaceAll('%2C', ',') : ''), page.state);
 	}
@@ -37,7 +39,7 @@
 	const setFilter = (f: Partial<BeadFilter>) => ((filter = { ...filter, ...f }), writeURL());
 	const openBead = (b: { id: string } | null) => ((openId = b?.id ?? null), writeURL());
 
-	const all = $derived(data.beads);
+	const all = $derived(pdoc ? scopeToDoc(data.beads, pdoc) : data.beads);
 	const one = $derived(uniqueBeads(all));
 	const fx = $derived(facets(one));
 	const docURL = (p: string) => editURL(set, 'main', p);
@@ -51,7 +53,7 @@
 		const r = await fetch(`/api/v1/sets/${encodeURIComponent(set)}/beads/graph?linked=any`, { credentials: 'same-origin' });
 		const body = await r.json();
 		if (!r.ok) throw new Error(body?.detail ?? `HTTP ${r.status}`);
-		return body;
+		return pdoc ? scopeGraph(body, new Set(one.map((b) => nodeKey(b)))) : body;
 	}
 	async function load(database: string, id: string): Promise<BeadDetail> {
 		const r = await fetch(`/api/v1/beads/${encodeURIComponent(database)}/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
@@ -67,6 +69,7 @@
 	<div class="bar">
 		<a class="set" href="/s/{set}">{data.set.title}</a> <span class="muted">/</span> <b>Board</b>
 		<span class="muted small">{one.length} beads</span>
+		{#if pdoc}<span class="chip small">only <a href={docURL(pdoc)}>{data.titles[pdoc] ?? pdoc}</a> <button aria-label="Show every bead" onclick={() => ((pdoc = null), writeURL())}>✕</button></span>{/if}
 		<div class="seg" role="group" aria-label="View">
 			<button class:on={view === 'lists'} aria-pressed={view === 'lists'} onclick={() => setView('lists')}>Lists</button>
 			<button class:on={view === 'graph'} aria-pressed={view === 'graph'} onclick={() => setView('graph')}>Graph</button>
@@ -214,4 +217,6 @@
 		.side { position: fixed; inset: auto 0 0 0; max-height: 70dvh; z-index: 30; border-left: 0; border-top: 1px solid var(--line); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.18); }
 		.q { width: 100%; }
 	}
+	.chip { display: inline-flex; gap: 0.3rem; align-items: center; padding: 0.05rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; }
+	.chip button { border: 0; background: none; padding: 0; color: var(--muted); }
 </style>

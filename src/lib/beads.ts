@@ -546,3 +546,19 @@ export function beadGaps(beads: Bead[]): { unlinked: Bead[]; rebase: Bead[] } {
 	const rebase = uniqueBeads(beads.filter(needsRebase));
 	return { unlinked: one.filter((b) => !b.ref && b.status !== 'closed' && !isEpic(b)), rebase };
 }
+
+/** A document's beads for the project board (`?pdoc=`): the beads that point into it,
+ * the epics among them and every bead under those epics (a change document's epic
+ * points at the document; its children point at their plan items). All rows kept. */
+export function scopeToDoc(beads: Bead[], path: string): Bead[] {
+	const k = (db: string, id: string) => db + ' ' + id;
+	const here = new Set(beads.filter((b) => b.path === path).map((b) => k(b.database, b.id)));
+	const epics = new Set(beads.filter((b) => b.issue_type === 'epic' && here.has(k(b.database, b.id))).map((b) => k(b.database, b.id)));
+	return beads.filter((b) => here.has(k(b.database, b.id)) || (b.parent && epics.has(k(b.database, b.parent))));
+}
+
+/** "3/5 beads" for a document's header: closed and all of its beads, epics left out. */
+export function docProgress(beads: Bead[]): { closed: number; total: number } {
+	const one = uniqueBeads(beads).filter((b) => b.issue_type !== 'epic');
+	return { closed: one.filter((b) => b.status === 'closed').length, total: one.length };
+}

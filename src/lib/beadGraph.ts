@@ -145,3 +145,12 @@ export function chain(g: BeadGraph, k: string): { nodes: Set<string>; edges: Set
 
 /** The Lists' column a node would be in (ready, in_progress, ...): its colour. */
 export const nodeColumn = (n: GraphNode) => boardColumn(n);
+
+/** The graph narrowed to these beads (node keys); a bead outside them that blocks one
+ * of them stays, as an outside node (the project board's `?pdoc=`). */
+export function scopeGraph(g: BeadGraph, keep: Set<string>): BeadGraph {
+	const blockers = new Set(g.edges.filter((e) => e.type === 'blocks' && keep.has(e.database + '\n' + e.from)).map((e) => e.database + '\n' + e.to));
+	const nodes = g.nodes.filter((n) => keep.has(nodeKey(n)) || blockers.has(nodeKey(n))).map((n) => (keep.has(nodeKey(n)) ? n : { ...n, outside: true }));
+	const ks = new Set(nodes.map(nodeKey));
+	return { ...g, nodes, edges: g.edges.filter((e) => ks.has(e.database + '\n' + e.from) && ks.has(e.database + '\n' + e.to)) };
+}
