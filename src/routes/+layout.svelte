@@ -1,6 +1,7 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
 	import '../app.css';
+	import UpdateBar from '#lib/components/UpdateBar.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children, data }: LayoutProps = $props();
@@ -28,6 +29,8 @@
 {/if}
 
 {@render children()}
+
+<UpdateBar />
 
 <style>
 	.search input { width: 18rem; padding: 0.25rem 0.5rem; }
