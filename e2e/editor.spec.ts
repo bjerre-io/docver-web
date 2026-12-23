@@ -725,7 +725,7 @@ test('the project board: lanes by epic or document, epics with progress, gaps, a
 	// By document: its title links to it; beads pointing nowhere last.
 	await page.getByLabel('Lanes').selectOption('doc');
 	await expect(page).toHaveURL(/plane=doc/);
-	await expect(board.locator('.lane-head .sec')).toHaveText(['Library design', 'Not in docver']);
+	await expect(board.locator('.lane-head .sec')).toHaveText([/^Library:? design$/, 'Not in docver']); // an earlier test retitles it
 	await expect(board.locator('.lane-head a.sec')).toHaveAttribute('href', '/s/library/edit/spec/design.md');
 	// Filters apply; the count says what they hide.
 	await page.getByLabel('Filter by id or title').fill('refund');
@@ -733,6 +733,30 @@ test('the project board: lanes by epic or document, epics with progress, gaps, a
 	await expect(board).toContainText('5 hidden by the filters');
 	await board.getByRole('button', { name: 'clear' }).click();
 	await expect(board.locator('.card')).toHaveCount(6);
+	// Graph: the epic collapsed to one node, its children's edges on it; a click
+	// expands it into a box around its beads; its header collapses it.
+	await page.getByRole('button', { name: 'Graph', exact: true }).click();
+	await expect(page).toHaveURL(/pview=graph/);
+	const epicNode = page.locator('.epic-node[data-epic="dv-epic"]');
+	await expect(epicNode).toContainText('1/3');
+	await expect(page.locator('.bead-node')).toHaveCount(2); // dv-doc, dv-loose
+	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(1); // dv-loose blocks the epic (dv-pay)
+	await epicNode.click();
+	const box = page.locator('.epic-box[data-epic="dv-epic"]');
+	await expect(box).toBeVisible();
+	await expect(page.locator('.bead-node')).toHaveCount(5);
+	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(2); // dv-loose → dv-pay → dv-ref
+	const inBox = async (id: string) => {
+		const b = (await box.boundingBox())!;
+		const n = (await page.locator(`.bead-node[data-bead="${id}"]`).boundingBox())!;
+		return n.x >= b.x && n.y >= b.y && n.x + n.width <= b.x + b.width && n.y + n.height <= b.y + b.height;
+	};
+	expect(await inBox('dv-ref')).toBe(true);
+	expect(await inBox('dv-loose')).toBe(false);
+	await page.locator('.bead-node[data-bead="dv-ref"]').click();
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
+	await box.getByRole('button', { name: 'Collapse Payments' }).click();
+	await expect(page.locator('.bead-node')).toHaveCount(2);
 	// Epics: progress, what's ready, drift.
 	await page.getByRole('button', { name: /^Epics/ }).click();
 	await expect(page).toHaveURL(/pview=epics/);

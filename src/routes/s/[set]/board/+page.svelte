@@ -9,6 +9,7 @@
 	import BoardLists from '#lib/components/BoardLists.svelte';
 	import BeadView from '#lib/components/BeadView.svelte';
 	import { editURL } from '#lib/format.js';
+	import type { BeadGraph } from '#lib/beadGraph.js';
 	import {
 		LANES, beadGaps, epicSummaries, facets, glyph, parseFilter, projectLanes, uniqueBeads, writeFilter, driftText,
 		type Bead, type BeadDetail, type BeadFilter, type LaneBy
@@ -16,10 +17,10 @@
 	let { data } = $props();
 	const set = $derived(data.set.slug);
 
-	type View = 'lists' | 'epics' | 'gaps';
+	type View = 'lists' | 'graph' | 'epics' | 'gaps';
 	const q0 = page.url.searchParams;
 	// replaceState doesn't move page.url: the view is our state, read from the URL once.
-	let view: View = $state((['epics', 'gaps'].includes(q0.get('pview') ?? '') ? q0.get('pview') : 'lists') as View);
+	let view: View = $state((['graph', 'epics', 'gaps'].includes(q0.get('pview') ?? '') ? q0.get('pview') : 'lists') as View);
 	let laneBy: LaneBy = $state((LANES.some((l) => l.id === q0.get('plane')) ? q0.get('plane') : 'epic') as LaneBy);
 	let filter: BeadFilter = $state(parseFilter(q0));
 	let openId: string | null = $state(q0.get('bead'));
@@ -46,6 +47,12 @@
 	const openBeadRow = $derived(openId ? one.find((b) => b.id.toLowerCase() === openId!.toLowerCase()) ?? null : null);
 	const pct = (n: number, t: number) => (t ? Math.round((100 * n) / t) : 0);
 
+	async function loadGraph(): Promise<BeadGraph> {
+		const r = await fetch(`/api/v1/sets/${encodeURIComponent(set)}/beads/graph?linked=any`, { credentials: 'same-origin' });
+		const body = await r.json();
+		if (!r.ok) throw new Error(body?.detail ?? `HTTP ${r.status}`);
+		return body;
+	}
 	async function load(database: string, id: string): Promise<BeadDetail> {
 		const r = await fetch(`/api/v1/beads/${encodeURIComponent(database)}/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
 		const body = await r.json();
@@ -62,15 +69,16 @@
 		<span class="muted small">{one.length} beads</span>
 		<div class="seg" role="group" aria-label="View">
 			<button class:on={view === 'lists'} aria-pressed={view === 'lists'} onclick={() => setView('lists')}>Lists</button>
+			<button class:on={view === 'graph'} aria-pressed={view === 'graph'} onclick={() => setView('graph')}>Graph</button>
 			<button class:on={view === 'epics'} aria-pressed={view === 'epics'} onclick={() => setView('epics')}>Epics <span class="n">{epics.length}</span></button>
 			<button class:on={view === 'gaps'} aria-pressed={view === 'gaps'} onclick={() => setView('gaps')}>Gaps <span class="n">{gaps.unlinked.length + gaps.rebase.length}</span></button>
 		</div>
-		{#if view === 'lists'}
-			<label class="small">Lanes
+		{#if view === 'lists' || view === 'graph'}
+			{#if view === 'lists'}<label class="small">Lanes
 				<select value={laneBy} onchange={(e) => ((laneBy = e.currentTarget.value as LaneBy), writeURL())}>
 					{#each LANES as l (l.id)}<option value={l.id}>{l.label}</option>{/each}
 				</select>
-			</label>
+			</label>{/if}
 			<input class="q" type="search" placeholder="Filter: id or title" value={filter.q} oninput={(e) => setFilter({ q: e.currentTarget.value })} aria-label="Filter by id or title" />
 			{#if fx.types.length > 1}
 				<select value={filter.type} onchange={(e) => setFilter({ type: e.currentTarget.value })} aria-label="Type">
@@ -94,6 +102,12 @@
 			{#if view === 'lists'}
 				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status"
 					laneTitle={(l) => (l.href ? 'Open the document' : '')} onClearFilter={() => ((filter = parseFilter(new URLSearchParams())), writeURL())} />
+			{:else if view === 'graph'}
+				{#await import('#lib/editor/graph/ProjectGraph.svelte')}
+					<p class="muted small" style="padding:1rem">Loading the graph…</p>
+				{:then m}
+					<m.default load={loadGraph} {filter} open={openId} onOpen={openBead} />
+				{/await}
 			{:else if view === 'epics'}
 				<div class="pad">
 					{#each epics as e (e.epic.database + e.epic.id)}
@@ -169,7 +183,7 @@
 	.body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 	.body.with-bead { grid-template-columns: minmax(0, 1fr) 360px; }
 	.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; background: var(--bg2); }
-	.main > :global(.board) { flex: 1; }
+	.main > :global(.board), .main > :global(.graph) { flex: 1; }
 	.side { min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); background: var(--bg2); padding: 0.6rem 0.8rem; }
 	.pad { padding: 1rem; max-width: 60rem; }
 	.epic { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.6rem 0.8rem; margin-bottom: 0.7rem; }
