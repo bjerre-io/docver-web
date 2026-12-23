@@ -437,3 +437,15 @@ export function boardColumns(beads: Bead[], f: BeadFilter): Record<BoardColumn, 
 
 /** `?view=board` on an editor URL. */
 export const viewParam = (q: Pick<URLSearchParams, 'get'>): 'doc' | 'board' => (q.get('view') === 'board' ? 'board' : 'doc');
+
+/** Swimlanes per section, in document order (the whole document first): each lane's
+ * beads by column. A bead referenced from two sections is in both lanes; lanes the
+ * filters empty are left out. */
+export function boardLanes(beads: Bead[], f: BeadFilter, slugs: string[]): { section: string; heading: string; cols: Record<BoardColumn, Bead[]>; n: number }[] {
+	return bySection(beads, slugs)
+		.map((g) => {
+			const cols = boardColumns(g.beads, f);
+			return { section: g.section, heading: g.beads.find((b) => b.heading)?.heading ?? '', cols, n: BOARD_COLUMNS.reduce((n, c) => n + cols[c.id].length, 0) };
+		})
+		.filter((l) => l.n > 0);
+}

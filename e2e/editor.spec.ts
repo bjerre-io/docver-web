@@ -626,12 +626,21 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await page.getByRole('button', { name: 'Board', exact: true }).click();
 	await expect(page).toHaveURL(/[?&]view=board/);
 	const board = page.locator('.board');
-	await expect(board.locator('.col.ready')).toContainText('Refunds');
-	await expect(board.locator('.col.in_progress')).toContainText('Take payments');
-	await expect(board.locator('.col.closed .card')).toHaveCount(2);
+	// Swimlanes per section, in document order: the whole document, then Checkout.
+	await expect(board.locator('.lane-head .sec')).toHaveText(['§ Whole document', '§ Checkout']);
+	await expect(board.locator('.col-head.closed')).toContainText('2');
+	await expect(board.getByLabel('Checkout: Ready')).toContainText('Refunds');
+	await expect(board.getByLabel('Checkout: In progress')).toContainText('Take payments');
+	await expect(board.getByLabel('Checkout: Closed').locator('.card')).toHaveCount(1);
+	await expect(board.getByLabel('Whole document: Closed')).toContainText('Write the library design');
+	// A caret folds its lane.
+	await board.getByRole('button', { name: 'Fold Whole document' }).click();
+	await expect(board.getByLabel('Whole document: Closed')).toHaveCount(0);
+	await board.getByRole('button', { name: 'Fold Whole document' }).click();
+	await expect(board.getByLabel('Whole document: Closed')).toHaveCount(1);
 	await expect(page.locator('.editor')).toBeHidden();
 	await page.reload();
-	await expect(page.locator('.board .col.ready')).toContainText('Refunds');
+	await expect(page.locator('.board').getByLabel('Checkout: Ready')).toContainText('Refunds');
 	await expect(page.locator('.tree a[title="spec/design.md"]')).toHaveAttribute('href', /\?view=board$/);
 	await board.locator('.card', { hasText: 'Refunds' }).locator('button.main').click();
 	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
@@ -641,8 +650,8 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await expect(page.locator('.tree')).toBeHidden();
 	await page.getByRole('button', { name: 'Full width' }).click();
 	await expect(page.locator('aside.side')).toBeVisible();
-	// A card's section label goes back to the document at that heading.
-	await board.locator('.card', { hasText: 'Take payments' }).locator('button.sec').click();
+	// A lane's section label goes back to the document at that heading.
+	await board.locator('.lane-head .sec', { hasText: 'Checkout' }).click();
 	await expect(page).not.toHaveURL(/view=board/);
 	await expect(page.locator('.editor')).toBeVisible();
 	await expect(page.locator('.cm-activeLine')).toContainText('Checkout');

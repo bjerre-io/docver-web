@@ -57,7 +57,8 @@ test.describe('phone', () => {
 	test('the document board scrolls sideways inside itself, not the page', async ({ page }) => {
 		await page.goto('/s/library/edit/spec/design.md?view=board');
 		const board = page.locator('.board');
-		await expect(board.locator('.col.in_progress')).toContainText('Take payments');
+		await expect(board.getByLabel('Checkout: In progress')).toContainText('Take payments');
+		await expect(board.locator('.lane-head .sec', { hasText: 'Checkout' })).toBeInViewport();
 		await noSideScroll(page);
 		expect(await board.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 		await expect(page.getByRole('button', { name: 'Full width' })).toBeHidden();

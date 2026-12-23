@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardColumns, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -142,6 +142,19 @@ describe('document board', () => {
 		});
 		expect(boardColumns(all, parseFilter(new URLSearchParams('btype=bug'))).blocked.map((x) => x.id)).toEqual(['a-4']);
 		expect(boardColumns(all, parseFilter(new URLSearchParams('btype=bug'))).ready).toEqual([]);
+	});
+	it('lays swimlanes per section in document order, whole document first', () => {
+		const x = { ...b('a-1', 'second'), heading: 'Second' };
+		const y = { ...b('a-2', 'first'), ready: true };
+		const z = b('a-3', '');
+		const gone = b('a-4', 'old-heading');
+		const both = [b('a-5', 'first', 'closed'), b('a-5', 'second', 'closed')];
+		const lanes = boardLanes([x, y, z, gone, ...both], parseFilter(new URLSearchParams()), ['first', 'second']);
+		expect(lanes.map((l) => `${l.section}:${l.n}`)).toEqual([':1', 'first:2', 'second:2', 'old-heading:1']);
+		expect(lanes[1].cols.ready.map((b) => b.id)).toEqual(['a-2']);
+		expect(lanes[2].heading).toBe('Second');
+		// a lane the filters empty is left out
+		expect(boardLanes([x, y], parseFilter(new URLSearchParams('bq=a-2')), ['first', 'second']).map((l) => l.section)).toEqual(['first']);
 	});
 	it('reads ?view=board', () => {
 		expect(viewParam(new URLSearchParams('view=board'))).toBe('board');
