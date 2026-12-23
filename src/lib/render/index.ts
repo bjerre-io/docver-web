@@ -2,6 +2,7 @@
 // the preview matches what readers see. Raw HTML is not rendered (html: false), so
 // links are the only thing to check.
 import MarkdownIt from 'markdown-it';
+import { beadTarget } from '../beads.js';
 import type { StateInline } from 'markdown-it';
 import anchor from 'markdown-it-anchor';
 import footnote from 'markdown-it-footnote';
@@ -157,6 +158,9 @@ function build(): MD {
 		const [targetPart, label] = raw.split('|', 2);
 		const [target, heading] = targetPart.split('#', 2);
 		const paths = env.opts.paths;
+		// [[bead:<id>]]: a bead, by its short link (docver changes/bead-boards.md, 3).
+		const bead = beadTarget(target);
+		if (bead) return `<a class="bead-link" data-bead="${esc(bead)}" href="/b/${encodeURIComponent(bead)}">${esc((label ?? bead).trim())}</a>`;
 		const text = esc((label ?? targetPart).trim());
 		if (!paths || !env.opts.link) return `<span class="wikilink">${text}</span>`;
 		const p = target.trim() ? resolveWiki(target, paths) : (env.opts.path ?? null);
@@ -249,7 +253,7 @@ export function render(src: string, opts: RenderOptions = {}): Rendered {
 			for (const c of t.children ?? []) {
 				if (c.type !== 'wikilink') continue;
 				const target = c.content.split('|')[0].split('#')[0];
-				if (target.trim() && !resolveWiki(target, opts.paths)) {
+				if (target.trim() && !beadTarget(target) && !resolveWiki(target, opts.paths)) {
 					problems.push({ line, message: `[[${target}]] doesn't match a document in this set`, severity: 'error' });
 				}
 			}

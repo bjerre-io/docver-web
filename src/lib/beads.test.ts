@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -101,5 +101,28 @@ describe('the bead view', () => {
 		expect(beadParam(new URLSearchParams('bead=dw-aij.3'))).toBe('dw-aij.3');
 		expect(beadParam(new URLSearchParams('bead=<b>'))).toBeNull();
 		expect(beadParam(new URLSearchParams(''))).toBeNull();
+	});
+});
+
+describe('bead ids in text', () => {
+	const re = beadIdRegex(['dv', 'dw']);
+	const known = new Set(['dv-a1b', 'dw-aij.3', 'dw-aij']);
+	const ids = (t: string) => findBeadIds(t, re, (id) => known.has(id.toLowerCase())).map((x) => `${x.id}@${x.from}`);
+	it('finds known beads as whole tokens', () => {
+		expect(ids('See dv-a1b and dw-aij.3.')).toEqual(['dv-a1b@4', 'dw-aij.3@15']);
+		expect(ids('(dw-aij), dw-aij:')).toEqual(['dw-aij@1', 'dw-aij@10']);
+		expect(ids('DV-A1B')).toEqual(['DV-A1B@0']);
+	});
+	it('leaves other tokens alone', () => {
+		expect(ids('dv-zzz names no bead')).toEqual([]);
+		expect(ids('xdv-a1b dv-a1bc a/dv-a1b #dv-a1b dv-a1b-x dv-a1b.md')).toEqual([]);
+		expect(ids('zz-a1b')).toEqual([]);
+		expect(findBeadIds('dv-a1b', beadIdRegex([]), () => true)).toEqual([]);
+	});
+	it('reads [[bead:id]]', () => {
+		expect(beadTarget('bead:zz-9q1')).toBe('zz-9q1');
+		expect(beadTarget(' bead: dv-a1b ')).toBe('dv-a1b');
+		expect(beadTarget('spec/beads')).toBeNull();
+		expect(beadTarget('bead:not an id')).toBeNull();
 	});
 });

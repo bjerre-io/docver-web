@@ -4,7 +4,9 @@
 	import CopyBar from '#lib/components/CopyBar.svelte';
 	import { short, viewURL, editURL } from '#lib/format.js';
 	import { kindLabel, linkedAs } from '#lib/library.js';
-	import { chip, glyph } from '#lib/beads.js';
+	import { chip, beadIdRegex, beadIndex } from '#lib/beads.js';
+	import { linkBeadIds } from '#lib/beadLinks.js';
+	import BeadPop from '#lib/components/BeadPop.svelte';
 	let { data } = $props();
 	let el: HTMLElement | undefined = $state();
 	let navOpen = $state(false);
@@ -31,13 +33,26 @@
 			const h = root.querySelector(`[id="${CSS.escape(slug)}"]`);
 			if (!h || !/^H[1-6]$/.test(h.tagName)) continue;
 			const c = chip(bs);
-			const span = document.createElement('span');
+			// A button: the pop-up lists the heading's beads (hover, tap or keyboard).
+			const span = document.createElement('button');
+			span.type = 'button';
 			span.className = 'bead-chip' + (c.some((x) => x.status === 'rebase') ? ' rebase' : '');
 			span.textContent = c.map((x) => `${x.glyph} ${x.n}`).join('  ');
-			span.title = bs.map((b) => `${glyph(b.status)} ${b.id} ${b.title}${b.drift !== 'current' ? ` (${b.drift})` : ''}`).join('\n');
+			span.dataset.beadSection = slug;
+			span.dataset.beadPin = '';
+			span.setAttribute('aria-label', `Beads: ${c.map((x) => `${x.n} ${x.status}`).join(', ')}`);
 			h.append(span);
 		}
+		linkBeadIds(root, beadIdRegex(data.prefixes.map((p) => p.prefix)), findBead);
 	});
+	// Bead ids in the text link to the bead; every reference opens the same pop-up.
+	const index = $derived(beadIndex([...data.beads, ...data.setBeads]));
+	const findBead = (id: string) => index.get(id.toLowerCase());
+	async function loadDetail(database: string, id: string) {
+		const r = await fetch(`/api/v1/beads/${encodeURIComponent(database)}/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+		if (!r.ok) throw new Error(`HTTP ${r.status}`);
+		return r.json();
+	}
 	const editable = $derived(isBranch || (data.ref === 'main' && data.set.policy?.editing !== 'reviewed'));
 </script>
 
@@ -89,6 +104,7 @@
 					</details>
 				{/if}
 				<Doc html={data.html} bind:el />
+				<BeadPop root={el} find={findBead} section={(slug) => data.beads.filter((b) => b.section === slug)} {loadDetail} onOpen={(b) => goto(`/b/${encodeURIComponent(b.id)}`)} />
 				{#if data.ref === 'main'}
 					<section class="linked">
 						{#each linked as [label, list] (label)}
@@ -116,7 +132,7 @@
 </main>
 
 <style>
-	:global(.bead-chip) { margin-left: 0.6em; font-size: 0.6em; font-weight: normal; color: var(--muted); white-space: nowrap; }
+	:global(.bead-chip) { margin-left: 0.6em; font-size: 0.6em; font-weight: normal; color: var(--muted); white-space: nowrap; border: 0; background: none; padding: 0; cursor: pointer; font-family: inherit; }
 	:global(.bead-chip.rebase) { color: #cf222e; }
 	.viewgrid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 1.5rem; margin-top: 1rem; }
 	.contents-btn { display: none; }

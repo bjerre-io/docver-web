@@ -373,3 +373,39 @@ export const beadParam = (q: Pick<URLSearchParams, 'get'>) => {
 	const v = q.get('bead')?.trim() ?? '';
 	return isBeadID(v) ? v : null;
 };
+
+// Bead ids written in documents are linked automatically (docver
+// changes/bead-boards.md, 3. Bead references in documents): a token with a known
+// prefix that names an existing bead. `[[bead:<id>]]` links any id.
+
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A regex for bead ids with these prefixes, as whole tokens (null with none). */
+export function beadIdRegex(prefixes: string[]): RegExp | null {
+	const ps = [...new Set(prefixes.filter(Boolean))].sort((a, b) => b.length - a.length).map(escRe);
+	if (!ps.length) return null;
+	return new RegExp(`(?<![\\w.\\-/#])(?:${ps.join('|')})-[a-z0-9]{2,}(?:\\.\\d+)*(?![\\w\\-]|\\.\\w)`, 'gi');
+}
+
+/** The bead ids in a line of text that name beads we know, with their offsets. */
+export function findBeadIds(text: string, re: RegExp | null, known: (id: string) => boolean): { from: number; to: number; id: string }[] {
+	if (!re) return [];
+	const out: { from: number; to: number; id: string }[] = [];
+	for (const m of text.matchAll(re)) {
+		if (known(m[0])) out.push({ from: m.index!, to: m.index! + m[0].length, id: m[0] });
+	}
+	return out;
+}
+
+/** The id in a `[[bead:<id>]]` wiki target, or null. */
+export const beadTarget = (target: string): string | null => {
+	const m = /^\s*bead:\s*(\S+)\s*$/i.exec(target);
+	return m && isBeadID(m[1]) ? m[1] : null;
+};
+
+/** One bead per id, from rows that may repeat a bead (one per reference). */
+export function beadIndex(beads: Bead[]): Map<string, Bead> {
+	const m = new Map<string, Bead>();
+	for (const b of beads) if (!m.has(b.id.toLowerCase())) m.set(b.id.toLowerCase(), b);
+	return m;
+}

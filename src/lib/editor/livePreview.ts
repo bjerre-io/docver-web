@@ -4,6 +4,7 @@
 // renderer as the preview; putting the cursor in one (or clicking it) shows its source.
 // While the editor doesn't have focus, nothing is revealed.
 import { syntaxTree } from '@codemirror/language';
+import { beadTarget } from '../beads.js';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
@@ -212,7 +213,9 @@ function build(state: EditorState): DecorationSet {
 			let inCode = false;
 			for (let p: SyntaxNode | null = tree.resolveInner(from + 2, 1); p; p = p.parent) if (MONO.has(p.name)) inCode = true;
 			if (inCode || out.some((d) => d.value.spec.widget && d.from <= from && d.to >= to)) continue;
-			const label = m[1].includes('|') ? m[1].slice(m[1].indexOf('|') + 1) : m[1];
+			// [[bead:<id>]] shows the id (beadChips links it).
+			const bead = !m[1].includes('|') ? beadTarget(m[1]) : null;
+			const label = m[1].includes('|') ? m[1].slice(m[1].indexOf('|') + 1) : bead && m[1].endsWith(bead) ? bead : m[1];
 			if (touches(from, to)) {
 				out.push(mark('cm-lp-wiki').range(from, to));
 			} else {

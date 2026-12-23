@@ -522,7 +522,7 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 		base_commit: tree.body.commit,
 		message: 'A plan item',
 		changes: [{ op: 'put', path: 'spec/design.md', blob_sha: design.body.blob_sha,
-			content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays.\n\n* [ ] card form\n' }]
+			content: '---\ndoc_type: design\ntitle: Library design\nstatus: curated\n---\n# Design\n\nHow the library works.\n\n## Checkout\n\nPays through dv-pay; dv-zzz is no bead; `dv-ref` is code. Follows [[bead:zz-9q1]].\n\n* [ ] card form\n' }]
 	});
 	await page.goto('/s/library/edit/spec/design.md');
 	// The outline's Checkout heading has a dot: it needs a rebase.
@@ -595,15 +595,51 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	// (abc, no such commit): both open Checkout beads read as changed.
 	await expect(page.locator('.cm-bead-chip.rebase')).toHaveText('◐ 1  ○ 1  ✓ 1  ⟲ 2');
 	await expect(page.locator('.cm-bead-chip.mismatch')).toHaveText('✓ dv-card');
-	// A heading's chip opens the Beads tab.
+	// A heading's chip opens the pop-up with its beads; one of them in full (what blocks
+	// it, from the bead's edges); Open shows it in the Beads tab; Escape closes.
 	await page.getByRole('tab', { name: 'Outline' }).click();
+	const pop = page.locator('.bead-pop');
 	await page.locator('.cm-bead-chip.rebase').click();
-	await expect(page.getByRole('tab', { name: /^Beads/ })).toHaveAttribute('aria-selected', 'true');
+	await expect(pop).toContainText('3 beads');
+	await pop.getByRole('button', { name: /Refunds/ }).click();
+	await expect(pop).toContainText('Blocked by dv-pay Take payments');
+	await expect(pop).toContainText('⟲ changed since it was planned');
+	await pop.getByRole('button', { name: 'Open' }).click();
+	await expect(pop).toHaveCount(0);
+	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
+	await page.locator('.cm-bead-chip.rebase').click();
+	await expect(pop).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(pop).toHaveCount(0);
+	// Bead ids in the text are linked when the bead exists, not in code; [[bead:]] always.
+	await expect(page.locator('.cm-bead-link[data-bead="dv-pay"]')).toHaveCount(1);
+	await expect(page.locator('.cm-bead-link[data-bead="dv-ref"]')).toHaveCount(0);
+	await expect(page.locator('.cm-bead-link')).toHaveCount(2);
+	await expect(page.locator('.cm-bead-link[data-bead="zz-9q1"]')).toHaveText('zz-9q1');
+	await expect(page.locator('.cm-lint-marker-error')).toHaveCount(0);
+	await page.locator('.cm-bead-link[data-bead="dv-pay"]').hover();
+	await expect(pop).toContainText('Take payments');
+	await page.mouse.move(0, 0);
+	await expect(pop).toHaveCount(0);
 	// The sidebar: 2 of 4 closed, behind the design.
 	await expect(page.locator('.beads', { hasText: '2/4' })).toContainText('⟲');
 	// The read view has the chip too.
 	await page.goto('/s/library/view/spec/design.md');
 	await expect(page.locator('.doc h2#checkout .bead-chip')).toHaveText('◐ 1  ○ 1  ✓ 1  ⟲ 2');
+	// ... and links bead ids: to /b/<id>, with the status glyph, not in code.
+	const link = page.locator('.doc a.bead-link[data-bead="dv-pay"]');
+	await expect(link).toHaveAttribute('href', '/b/dv-pay');
+	await expect(link).toHaveText('dv-pay◐');
+	await expect(page.locator('.doc a.bead-link')).toHaveCount(2); // and [[bead:zz-9q1]]
+	await expect(page.locator('.doc code', { hasText: 'dv-ref' }).locator('a')).toHaveCount(0);
+	await link.hover();
+	await expect(page.locator('.bead-pop')).toContainText('Take payments');
+	await page.keyboard.press('Escape');
+	await expect(page.locator('.bead-pop')).toHaveCount(0);
+	// The keyboard: the chip is a button; focus opens the pop-up.
+	await page.locator('.doc h2#checkout .bead-chip').focus();
+	await expect(page.locator('.bead-pop')).toContainText('3 beads');
+	await page.keyboard.press('Escape');
 	// A bead id finds where it points.
 	await page.goto('/search?q=dv-pay');
 	await expect(page.locator('main')).toContainText('dv-pay: Take payments');

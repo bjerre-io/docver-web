@@ -27,8 +27,9 @@
 	import { livePreview } from './livePreview.js';
 	import { makeClient, HttpError, type Draft, type FileAt } from './client.js';
 	import { readBuffer, writeBuffer, clearBuffer } from './buffer.js';
-	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
-	import { beadChips } from './beadChips.js';
+	import { parseFilter, writeFilter, wantsBeadsTab, tabCount, beadParam, databaseFor, beadIdRegex, beadIndex, type Bead, type BeadPrefix, type DocBeads, type BeadCounts, type BeadFilter } from '../beads.js';
+	import { beadChips, beadLinks } from './beadChips.js';
+	import BeadPop from '../components/BeadPop.svelte';
 	import { ago, short, editURL, viewURL } from '../format.js';
 
 	interface Props {
@@ -136,6 +137,12 @@
 	// counts per document for the sidebar. null: docver has none or can't say.
 	let docBeads: DocBeads | null = $state(null);
 	let setBeads: Record<string, BeadCounts> = $state({});
+	// Every bead of the set and the known prefixes: bead ids in the text are linked when
+	// they name one (docver changes/bead-boards.md, 3). Loaded once per page.
+	let allBeads: Map<string, Bead> = $state(new Map());
+	let prefixes: BeadPrefix[] = $state([]);
+	let setBeadsP: Promise<DocBeads> | null = null;
+	const loadSetBeads = () => (setBeadsP ??= client.setBeads());
 	async function loadBeads() {
 		try {
 			const [d, all] = await Promise.all([client.beads(path), client.beads()]);
@@ -144,7 +151,13 @@
 		} catch {
 			docBeads = null;
 		}
+		if (!docBeads) return;
+		Promise.all([loadSetBeads(), client.beadPrefixes()]).then(([sb, ps]) => {
+			allBeads = beadIndex([...(docBeads?.beads ?? []), ...sb.beads]);
+			prefixes = ps;
+		}, () => {});
 	}
+	const findBead = (id: string) => allBeads.get(id.toLowerCase());
 	// The sidebar order, from docver.yaml on this branch.
 	let orderDoc: Record<string, any> = {};
 	let order: Order = $state({});
@@ -469,12 +482,7 @@
 	// Bead chips after headings and on task items; follow the outline and the beads.
 	const chips = new Compartment();
 	$effect(() => {
-		const ext = beadChips(headings, docBeads?.beads ?? [], (slug) => {
-			const h = headings.find((x) => x.slug === slug);
-			if (h) toLine(h.line);
-			showBead(null); // the list, at this section's beads
-			openTab('beads');
-		});
+		const ext = [beadChips(headings, docBeads?.beads ?? []), beadLinks(beadIdRegex(prefixes.map((p) => p.prefix)), (id) => allBeads.get(id.toLowerCase()))];
 		untrack(() => view?.dispatch({ effects: chips.reconfigure(ext) }));
 	});
 	let threads: Thread[] = $state([]);
@@ -945,6 +953,8 @@
 			onNew={newFile} onMove={moveFile} onDelete={deleteFile} onOrganize={organize} />
 		</div>
 		<div class="editor" class:formatted class:hidden={!!viewing} bind:this={host}></div>
+		<BeadPop root={host} find={findBead} section={(slug) => (docBeads?.beads ?? []).filter((b) => b.section === slug)}
+			loadDetail={(db, id) => client.bead(db, id)} onOpen={(b) => showBead({ database: b.database, id: b.id })} />
 		{#if viewing}
 			<div class="version">
 				<div class="vbar small">
@@ -977,7 +987,7 @@
 			{#if tab === 'doc'}
 				<Context part="outline" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads' && docBeads}
-				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={() => client.setBeads()} onFilter={setBeadFilter}
+				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={loadSetBeads} onFilter={setBeadFilter}
 					open={openBead} loadBead={(db, id) => client.bead(db, id)} onOpen={showBead}
 					onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads'}

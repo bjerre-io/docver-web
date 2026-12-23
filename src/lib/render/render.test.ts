@@ -30,6 +30,13 @@ describe('render', () => {
 		expect(r.problems.map((p) => p.message)).toEqual(['[[nope]] doesn\'t match a document in this set']);
 	});
 
+	it('links [[bead:id]] to the bead, never as a broken document link', () => {
+		const r = render('Done in [[bead:zz-9q1]] and [[bead:dv-a1b|the cache]].', { paths, link });
+		expect(r.html).toContain('<a class="bead-link" data-bead="zz-9q1" href="/b/zz-9q1">zz-9q1</a>');
+		expect(r.html).toContain('<a class="bead-link" data-bead="dv-a1b" href="/b/dv-a1b">the cache</a>');
+		expect(r.problems).toEqual([]);
+	});
+
 	it('leaves [[ ]] inside code alone (Mermaid uses it)', () => {
 		const r = render('```mermaid\nflowchart LR\n  A[[sub]] --> B\n```\n\n`[[x]]`', { paths, link });
 		expect(r.problems).toEqual([]);

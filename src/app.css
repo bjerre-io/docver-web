@@ -98,6 +98,12 @@ header.top form { margin: 0; }
 .doc blockquote { margin: 0.8rem 0; padding: 0 1rem; border-left: 3px solid var(--line); color: var(--muted); }
 .doc li.task { list-style: none; margin-left: -1.3rem; }
 .doc .wikilink.broken { color: var(--bad); text-decoration: underline wavy; }
+/* Bead ids in the text (docver changes/bead-boards.md, 3): the id, then its status glyph. */
+.doc a.bead-link { text-decoration: underline dotted; text-underline-offset: 3px; white-space: nowrap; }
+.doc a.bead-link .g { margin-left: 0.15em; font-size: 0.85em; color: var(--muted); }
+.doc a.bead-link.in_progress .g { color: #d29922; }
+.doc a.bead-link.closed .g { color: #2da44e; }
+.doc a.bead-link.blocked .g { color: #cf222e; }
 .doc figure.mermaid { margin: 1rem 0; text-align: center; }
 .doc figure.mermaid pre.mermaid-src { text-align: left; }
 .doc figure.mermaid.rendered pre.mermaid-src { display: none; }

@@ -41,6 +41,19 @@ async function noSideScroll(page: Page) {
 test.describe('phone', () => {
 	test.use(phone);
 
+	test('a tap on a bead id opens the pop-up; a second tap opens the bead', async ({ page }) => {
+		// editor.spec.ts wrote dv-pay into spec/design.md.
+		await page.goto('/s/library/view/spec/design.md');
+		await page.waitForLoadState('networkidle');
+		const link = page.locator('.doc a.bead-link[data-bead="dv-pay"]');
+		await link.tap();
+		await expect(page.locator('.bead-pop')).toContainText('Take payments');
+		await expect(page).toHaveURL(/\/view\/spec\/design\.md/);
+		await noSideScroll(page);
+		await page.locator('.bead-pop').getByRole('button', { name: 'Open' }).tap();
+		await expect(page).toHaveURL(/\/edit\/spec\/design\.md\?bead=dv-pay/);
+	});
+
 	test('pages fit the screen', async ({ page }) => {
 		for (const url of ['/sets', '/s/demo', '/s/demo/history', '/s/demo/changes/1', '/search?q=design', '/s/library/view/spec/design.md', '/s/library/edit/spec/design.md']) {
 			await page.goto(url);
