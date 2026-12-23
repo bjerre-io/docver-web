@@ -9,6 +9,7 @@
 	import '@xyflow/svelte/dist/style.css';
 	import BeadNode from './BeadNode.svelte';
 	import { Marks } from './marks.svelte.js';
+	import { GraphEdits } from './edits.svelte.js';
 	import { chain, criticalPath, edgeKey, filterGraph, layout, nodeColumn, nodeKey, type BeadGraph, type GraphNode } from '../../beadGraph.js';
 	import type { BeadFilter } from '../../beads.js';
 	interface Props {
@@ -16,13 +17,19 @@
 		filter: BeadFilter;
 		open: string | null;
 		onOpen: (b: GraphNode) => void;
+		canWrite?: boolean; // docs-write: blocks edges can be drawn and removed
+		onChanged?: () => void | Promise<void>;
 	}
-	let { load, filter, open, onOpen }: Props = $props();
+	let { load, filter, open, onOpen, canWrite = false, onChanged }: Props = $props();
 
 	let raw = $state(null as BeadGraph | null);
 	let error = $state('');
 	$effect(() => {
 		load().then((g) => (raw = g), (e) => (error = String(e?.message ?? e)));
+	});
+	const edits = new GraphEdits(async () => {
+		raw = await load();
+		await onChanged?.();
 	});
 	const g = $derived(raw ? filterGraph(raw, filter) : null);
 	const hidden = $derived(raw ? raw.nodes.filter((n) => !n.outside).length - (g?.nodes.filter((n) => !n.outside).length ?? 0) : 0);
@@ -45,7 +52,7 @@
 				target: fid(e.database + '\n' + e.from),
 				class: [e.type === 'blocks' ? 'blocks' : 'disc', { critical: critEdges.has(k), lit: !!lit?.has(k), dim: !!lit && !lit.has(k) }],
 				markerEnd: e.type === 'blocks' ? { type: MarkerType.ArrowClosed, width: 16, height: 16 } : undefined,
-				focusable: false
+				focusable: false, data: { type: e.type }
 			} satisfies Edge;
 		});
 	}
@@ -61,7 +68,7 @@
 			const k = nodeKey(n);
 			byFid.set(fid(k), n);
 			const p = pos.get(k)!;
-			return { id: fid(k), type: 'bead', position: { x: p.x, y: p.y }, data: { bead: n, key: k, marks, col: nodeColumn(n), open: () => open }, draggable: false, connectable: false, selectable: false };
+			return { id: fid(k), type: 'bead', position: { x: p.x, y: p.y }, data: { bead: n, key: k, marks, col: nodeColumn(n), open: () => open, connectable: canWrite }, draggable: false, connectable: canWrite, selectable: false };
 		});
 		edges = edgesFor(g);
 	});
@@ -76,6 +83,8 @@
 
 <div class="graph">
 	<div class="legend small muted">
+		{#if canWrite}<span title="Drag from a bead's right edge to a bead it blocks; click a blocks arrow to remove it">✎ drag ● to draw a dependency</span>{/if}
+		{#if edits.status}<span class={{ bad: edits.failed }} role="status">{edits.status}</span>{/if}
 		<span><i class="solid"></i> blocks</span>
 		<span><i class="dashed"></i> discovered from</span>
 		<span><b class="crit"></b> critical path</span>
@@ -92,7 +101,9 @@
 	{:else}
 		<div class="flow">
 			<SvelteFlow bind:nodes bind:edges {nodeTypes} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.15} maxZoom={2}
-				nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+				nodesDraggable={false} nodesConnectable={canWrite && !edits.busy} elementsSelectable={false}
+				onbeforeconnect={(c) => { edits.connect(c.source, c.target); return null; }}
+				onedgeclick={({ edge }) => { if (canWrite) edits.remove(edge); }}
 				onnodeclick={({ node }) => { const b = byFid.get(node.id); if (b) onOpen(b); }}
 				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse') hover((node.data as { key: string }).key); }}
 				onnodepointerleave={() => hover(null)}

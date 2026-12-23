@@ -11,6 +11,7 @@
 	import BeadNode from './BeadNode.svelte';
 	import EpicNode from './EpicNode.svelte';
 	import { Marks } from './marks.svelte.js';
+	import { GraphEdits } from './edits.svelte.js';
 	import { chain, criticalPath, filterGraph, nodeColumn, type BeadGraph, type GraphNode } from '../../beadGraph.js';
 	import { collapse, elkGraph, positions } from '../../projectGraph.js';
 	import type { BeadFilter } from '../../beads.js';
@@ -19,8 +20,10 @@
 		filter: BeadFilter;
 		open: string | null;
 		onOpen: (b: GraphNode) => void;
+		canWrite?: boolean; // docs-write: blocks edges can be drawn and removed
+		onChanged?: () => void | Promise<void>;
 	}
-	let { load, filter, open, onOpen }: Props = $props();
+	let { load, filter, open, onOpen, canWrite = false, onChanged }: Props = $props();
 
 	const elk = new ELK({ workerFactory: () => new ElkWorker() });
 	$effect(() => () => elk.terminateWorker());
@@ -28,6 +31,10 @@
 	let error = $state('');
 	$effect(() => {
 		load().then((g) => (raw = g), (e) => (error = String(e?.message ?? e)));
+	});
+	const edits = new GraphEdits(async () => {
+		raw = await load();
+		await onChanged?.();
 	});
 	const expanded = new SvelteSet<string>();
 	const toggle = (k: string) => (expanded.has(k) ? expanded.delete(k) : expanded.add(k));
@@ -44,13 +51,15 @@
 	let run = 0;
 
 	function edgesFor(g: BeadGraph): Edge[] {
+		// An edge moved onto a collapsed epic isn't one to remove: expand the epic first.
+		const real = new Set((raw?.edges ?? []).map((e) => `${e.database}\n${e.from}\n${e.to}\n${e.type}`));
 		const lit = marks.hover ? chain(g, marks.hover).edges : null;
 		return g.edges.map((e) => {
 			const k = `${e.database}\n${e.from}\n${e.to}\n${e.type}`;
 			return {
 				id: k.replaceAll('\n', '/'), source: fid(e.database + '\n' + e.to), target: fid(e.database + '\n' + e.from),
 				class: [e.type === 'blocks' ? 'blocks' : 'disc', { critical: crit.edges.has(k), lit: !!lit?.has(k), dim: !!lit && !lit.has(k) }],
-				markerEnd: e.type === 'blocks' ? { type: MarkerType.ArrowClosed, width: 16, height: 16 } : undefined, focusable: false, zIndex: 1
+				markerEnd: e.type === 'blocks' ? { type: MarkerType.ArrowClosed, width: 16, height: 16 } : undefined, focusable: false, zIndex: 1, data: { type: real.has(k) ? e.type : 'moved' }
 			} satisfies Edge;
 		});
 	}
@@ -69,7 +78,7 @@
 				const p = pos.get(n.key) ?? { x: 0, y: 0, w: 220, h: 78 };
 				byFid.set(fid(n.key), n.bead);
 				const base = { id: fid(n.key), position: { x: p.x, y: p.y }, parentId: n.group ? fid(n.group) : undefined, draggable: false, connectable: false, selectable: false };
-				if (n.kind === 'bead') return { ...base, type: 'bead', data: { bead: n.bead, key: n.key, marks, col: nodeColumn(n.bead), open: () => open } };
+				if (n.kind === 'bead') return { ...base, connectable: canWrite, type: 'bead', data: { bead: n.bead, key: n.key, marks, col: nodeColumn(n.bead), open: () => open, connectable: canWrite } };
 				const data = { bead: n.bead, key: n.key, marks, total: n.total, closed: n.closed, expanded: n.kind === 'group', onToggle: () => toggle(n.key), onOpen: () => onOpen(n.bead) };
 				return n.kind === 'group' ? { ...base, type: 'epic', data, style: `width:${p.w}px;height:${p.h}px`, zIndex: -1 } : { ...base, type: 'epic', data };
 			});
@@ -95,6 +104,8 @@
 
 <div class="graph">
 	<div class="legend small muted">
+		{#if canWrite}<span title="Drag from a bead's right edge to a bead it blocks; click a blocks arrow to remove it">✎ drag ● to draw a dependency</span>{/if}
+		{#if edits.status}<span class={{ bad: edits.failed }} role="status">{edits.status}</span>{/if}
 		<span><i class="solid"></i> blocks</span>
 		<span><i class="dashed"></i> discovered from</span>
 		<span><b class="crit"></b> critical path</span>
@@ -110,7 +121,9 @@
 	{:else}
 		<div class="flow">
 			<SvelteFlow bind:nodes bind:edges {nodeTypes} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1 }} minZoom={0.1} maxZoom={2}
-				nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+				nodesDraggable={false} nodesConnectable={canWrite && !edits.busy} elementsSelectable={false}
+				onbeforeconnect={(c) => { edits.connect(c.source, c.target); return null; }}
+				onedgeclick={({ edge }) => { if (canWrite) edits.remove(edge); }}
 				onnodeclick={({ node }) => clicked(node.id)}
 				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse' && (node.type === 'bead' || (node.data as { expanded?: boolean }).expanded === false)) hover((node.data as { key: string }).key); }}
 				onnodepointerleave={() => hover(null)}

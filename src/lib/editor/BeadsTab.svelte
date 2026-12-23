@@ -21,9 +21,11 @@
 		onHeading: (line: number) => void;
 		open: { database: string; id: string } | null; // the bead shown instead of the list
 		loadBead: (database: string, id: string) => Promise<BeadDetail>;
+		canWrite?: boolean; // docs-write: the bead view's actions show
+		onChanged?: () => void | Promise<void>;
 		onOpen: (b: { database: string; id: string } | null) => void;
 	}
-	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading, open: opened, loadBead, onOpen }: Props = $props();
+	let { set, branch, headings, titles, doc, filter, loadSet, onFilter, onHeading, open: opened, loadBead, onOpen, canWrite = false, onChanged }: Props = $props();
 
 	let setBeads: DocBeads | null = $state(null);
 	let setError = $state('');
@@ -93,7 +95,7 @@
 </script>
 
 {#if opened}
-<BeadView database={opened.database} id={opened.id} {set} {branch} load={loadBead}
+<BeadView database={opened.database} id={opened.id} {set} {branch} load={loadBead} {canWrite} {onChanged}
 	onOpen={(database, id) => onOpen({ database, id })} onBack={() => onOpen(null)} />
 {:else}
 <div class="beads-tab small">

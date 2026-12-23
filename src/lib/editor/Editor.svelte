@@ -161,6 +161,14 @@
 		}, () => {});
 	}
 	const findBead = (id: string) => allBeads.get(id.toLowerCase());
+	// After a bead changed through the gateway: docver has reread it, so load again.
+	const canWriteBeads = $derived(!!(page.data.user as any)?.canWrite);
+	async function beadsChanged() {
+		setBeadsP = null;
+		graphVersion++;
+		await loadBeads();
+	}
+	let graphVersion = $state(0);
 	// The sidebar order, from docver.yaml on this branch.
 	let orderDoc: Record<string, any> = {};
 	let order: Order = $state({});
@@ -1004,11 +1012,11 @@
 					{#await loadGraph()}
 						<p class="muted small" style="padding:1rem">Loading the graph…</p>
 					{:then m}
-						<m.default load={() => client.beadGraph(path)} filter={beadFilter} open={openBead?.id ?? null}
-							onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }} />
+						{#key graphVersion}<m.default load={() => client.beadGraph(path)} filter={beadFilter} open={openBead?.id ?? null} canWrite={canWriteBeads}
+							onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }} onChanged={loadBeads} />{/key}
 					{/await}
 				{:else}
-					<DocBoard beads={docBeads?.beads ?? []} filter={beadFilter} {headings} open={openBead?.id ?? null}
+					<DocBoard beads={docBeads?.beads ?? []} filter={beadFilter} {headings} open={openBead?.id ?? null} canWrite={canWriteBeads} onChanged={beadsChanged}
 						onOpen={(b) => { fullWidth = false; showBead({ database: b.database, id: b.id }); }}
 						onSection={(slug) => setView('doc', slug)} onClearFilter={() => setBeadFilter(parseFilter(new URLSearchParams()))} />
 				{/if}
@@ -1048,7 +1056,7 @@
 			{#if tab === 'doc'}
 				<Context part="outline" set={set.slug} {branch} {path} {headings} {links} {backlinks} {titles} beads={docBeads} onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads' && docBeads}
-				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={loadSetBeads} onFilter={setBeadFilter}
+				<BeadsTab set={set.slug} {branch} {headings} {titles} doc={docBeads} filter={beadFilter} loadSet={loadSetBeads} onFilter={setBeadFilter} canWrite={canWriteBeads} onChanged={beadsChanged}
 					open={openBead} loadBead={(db, id) => client.bead(db, id)} onOpen={showBead}
 					onHeading={(l) => { drawer = null; toLine(l); }} />
 			{:else if tab === 'beads'}

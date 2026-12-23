@@ -7,6 +7,7 @@
 	import type { BeadCounts } from '../beads.js';
 	import { isClosed, stageLabel } from '../work.js';
 	import type { DocMeta } from './client.js';
+	import { touchDrag } from '../touchDrag.js';
 	interface Props {
 		/** Kept on document links, e.g. view=board (the board follows from document to document). */
 		query?: string;
@@ -76,93 +77,39 @@
 		if (from) onDrop(from, dir, null, filesOf(dir));
 	}
 
-	// Touch: phones fire no drag events. A long press picks a document up, so a swipe
-	// still scrolls and a tap still opens it; the finger then works like the mouse above.
+	// Touch: a long press picks a document up (the shared touch drag); the finger then
+	// works like the mouse above.
 	let nav: HTMLElement | undefined = $state();
 	let ghost: { label: string; x: number; y: number } | null = $state(null);
-	const HOLD_MS = 400;
 	$effect(() => {
 		const el = nav;
 		if (!el) return;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		let start: { x: number; y: number; p: string } | null = null;
-		let touchDragging = false;
-		const cancel = () => {
-			clearTimeout(timer);
-			start = null;
-			if (touchDragging) dragging = over = null;
-			touchDragging = false;
-			ghost = null;
-		};
-		const target = (x: number, y: number): { path: string; after: boolean } | { dir: string } | null => {
-			const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-file], [data-dir]');
-			if (!hit || !el.contains(hit)) return null;
-			const file = hit.dataset.file;
-			if (file) {
-				const r = hit.getBoundingClientRect();
-				return { path: file, after: y > r.top + r.height / 2 };
-			}
-			return { dir: hit.dataset.dir ?? '/' };
-		};
-		const onStart = (e: TouchEvent) => {
-			if (e.touches.length !== 1) return cancel();
-			const row = (e.target as HTMLElement).closest<HTMLElement>('[data-file]');
-			if (!row || (e.target as HTMLElement).closest('button')) return;
-			const t = e.touches[0];
-			start = { x: t.clientX, y: t.clientY, p: row.dataset.file! };
-			timer = setTimeout(() => {
-				if (!start) return;
-				touchDragging = true;
-				dragging = start.p;
-				ghost = { label: label(start.p), x: start.x, y: start.y };
-				navigator.vibrate?.(15);
-			}, HOLD_MS);
-		};
-		const onMove = (e: TouchEvent) => {
-			if (!start) return;
-			const t = e.touches[0];
-			if (!touchDragging) {
-				// Moved before the press counted: it's a scroll.
-				if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 8) cancel();
-				return;
-			}
-			e.preventDefault(); // no scrolling while carrying a document
-			ghost = { label: ghost!.label, x: t.clientX, y: t.clientY };
-			over = target(t.clientX, t.clientY);
-			const r = el.getBoundingClientRect();
-			if (t.clientY < r.top + 40) el.scrollBy(0, -12);
-			else if (t.clientY > r.bottom - 40) el.scrollBy(0, 12);
-		};
-		const onEnd = (e: TouchEvent) => {
-			if (!touchDragging) return cancel();
-			e.preventDefault(); // no click: the link under the finger stays put
-			const t = e.changedTouches[0];
-			const to = target(t.clientX, t.clientY);
-			touchDragging = false;
-			clearTimeout(timer);
-			start = null;
-			ghost = null;
-			if (!to) dragging = over = null;
-			else if ('path' in to) finishOnFile(to.path, to.after);
-			else finishOnDir(to.dir);
-		};
-		// While a press may become a drag, the long-press menu would take it over.
-		const onMenu = (e: Event) => {
-			if (start || touchDragging) e.preventDefault();
-		};
-		el.addEventListener('touchstart', onStart, { passive: true });
-		el.addEventListener('touchmove', onMove, { passive: false });
-		el.addEventListener('touchend', onEnd, { passive: false });
-		el.addEventListener('touchcancel', cancel);
-		el.addEventListener('contextmenu', onMenu);
-		return () => {
-			cancel();
-			el.removeEventListener('touchstart', onStart);
-			el.removeEventListener('touchmove', onMove);
-			el.removeEventListener('touchend', onEnd);
-			el.removeEventListener('touchcancel', cancel);
-			el.removeEventListener('contextmenu', onMenu);
-		};
+		return touchDrag<{ path: string; after: boolean } | { dir: string }>(el, {
+			pick: (t) => {
+				const row = t.closest<HTMLElement>('[data-file]');
+				if (!row || t.closest('button')) return null;
+				return { key: row.dataset.file!, label: label(row.dataset.file!) };
+			},
+			target: (x, y) => {
+				const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-file], [data-dir]');
+				if (!hit || !el.contains(hit)) return null;
+				const file = hit.dataset.file;
+				if (file) {
+					const r = hit.getBoundingClientRect();
+					return { path: file, after: y > r.top + r.height / 2 };
+				}
+				return { dir: hit.dataset.dir ?? '/' };
+			},
+			onPick: (p) => (dragging = p),
+			onGhost: (g) => (ghost = g),
+			onOver: (t) => (over = t),
+			onDrop: (_p, to) => {
+				if (!to) dragging = over = null;
+				else if ('path' in to) finishOnFile(to.path, to.after);
+				else finishOnDir(to.dir);
+			},
+			onCancel: () => (dragging = over = null)
+		});
 	});
 	const isOver = (p: string, after: boolean) => !!over && 'path' in over && over.path === p && over.after === after;
 	const isOverDir = (d: string) => !!over && 'dir' in over && over.dir === d;

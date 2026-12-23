@@ -6,7 +6,7 @@
 	import { glyph, needsRebase } from '../../beads.js';
 	import type { GraphNode } from '../../beadGraph.js';
 	import type { Marks } from './marks.svelte.js';
-	let { data }: NodeProps & { data: { bead: GraphNode; key: string; marks: Marks; col: string; open: () => string | null } } = $props();
+	let { data }: NodeProps & { data: { bead: GraphNode; key: string; marks: Marks; col: string; open: () => string | null; connectable?: boolean } } = $props();
 	const b = $derived(data.bead);
 	const m = $derived(data.marks);
 </script>
@@ -19,14 +19,14 @@
 	data-bead={b.id}
 	title={b.outside ? 'Outside this document or the filters: something here is blocked by it' : ''}
 >
-	<Handle type="target" position={Position.Left} isConnectable={false} />
+	<Handle type="target" position={Position.Left} isConnectable={!!data.connectable} />
 	<div class="top"><span class="g">{glyph(b.status)}</span><code>{b.id}</code>
 		{#if b.priority !== undefined && b.priority !== null}<span class="p">P{b.priority}</span>{/if}
 		{#if needsRebase(b)}<span class="drift">⟲</span>{/if}
 	</div>
 	<div class="t">{b.title}</div>
 	{#if b.outside && b.path}<div class="where">{b.path}</div>{/if}
-	<Handle type="source" position={Position.Right} isConnectable={false} />
+	<Handle type="source" position={Position.Right} isConnectable={!!data.connectable} title="Drag to a bead this one blocks" />
 </div>
 
 <style>
@@ -51,4 +51,7 @@
 	.t { margin-top: 0.15rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 	.where { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.bead-node :global(.svelte-flow__handle) { opacity: 0; pointer-events: none; }
+	.bead-node :global(.svelte-flow__handle.connectable) { opacity: 1; pointer-events: all; width: 10px; height: 10px; background: var(--accent); border: 2px solid var(--bg); }
+	.bead-node :global(.svelte-flow__handle-left.connectable) { opacity: 0.35; }
+	@media (pointer: coarse) { .bead-node :global(.svelte-flow__handle.connectable) { width: 18px; height: 18px; } }
 </style>

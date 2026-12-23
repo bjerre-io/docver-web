@@ -1,8 +1,11 @@
 <script lang="ts">
-	// One bead, read-only (docver changes/bead-boards.md, 4. The bead view): header,
-	// where it points (with drift), its text, its dependencies, notes and comments,
-	// and the bd commands to act on it. Bead text is written by agents: plain text only.
+	// One bead (docver changes/bead-boards.md, 4. The bead view): header, where it
+	// points (with drift), its text, its dependencies, notes and comments, and the bd
+	// commands to act on it. With docs-write (canWrite): claim, priority, assignee and
+	// close, through docver's bead gateway as the user (7. Writing). Bead text is
+	// written by agents: plain text only.
 	import { editURL, ago } from '../format.js';
+	import { claimBead, closeBead, updateBead } from '../beadActions.js';
 	import { glyph, statusText, driftText, depGroups, type BeadDetail } from '../beads.js';
 	interface Props {
 		database: string;
@@ -13,8 +16,10 @@
 		onOpen?: (database: string, id: string) => void; // another bead, from a dependency
 		onBack?: () => void;
 		initial?: BeadDetail | null; // already loaded (the /b/<id> page)
+		canWrite?: boolean; // docs-write: the gateway's actions show
+		onChanged?: () => void | Promise<void>; // after an action: the caller reloads its beads
 	}
-	let { database, id, set = '', branch = 'main', load, onOpen, onBack, initial = null }: Props = $props();
+	let { database, id, set = '', branch = 'main', load, onOpen, onBack, initial = null, canWrite = false, onChanged }: Props = $props();
 
 	let d = $state(null as BeadDetail | null);
 	let error = $state('');
@@ -48,6 +53,41 @@
 		await navigator.clipboard.writeText(text).catch(() => {});
 		copied = what;
 		setTimeout(() => (copied = ''), 1500);
+	}
+	// Acting through the gateway; the bead is reloaded after each action.
+	let busy = $state(false);
+	let actError = $state('');
+	let assignee = $state('');
+	let closing = $state(false);
+	let reason = $state('');
+	$effect(() => {
+		assignee = d?.assignee ?? '';
+	});
+	async function act(f: () => Promise<unknown>) {
+		if (!d) return;
+		const db = d.database, bid = d.id;
+		busy = true;
+		actError = '';
+		try {
+			await f();
+			const x = await load(db, bid);
+			if (bid === id) d = x;
+			await onChanged?.();
+		} catch (e) {
+			actError = String((e as Error)?.message ?? e);
+		} finally {
+			busy = false;
+		}
+	}
+	const claim = () => act(() => claimBead(d!.database, d!.id));
+	const setPriority = (p: number) => act(() => updateBead(d!.database, d!.id, { priority: p }));
+	const setAssignee = () => act(() => updateBead(d!.database, d!.id, { assignee: assignee.trim() }));
+	const setStatus = (s: 'open' | 'in_progress' | 'blocked') => act(() => updateBead(d!.database, d!.id, { status: s }));
+	async function close(e: SubmitEvent) {
+		e.preventDefault();
+		if (!reason.trim()) return;
+		await act(() => closeBead(d!.database, d!.id, reason.trim()));
+		if (!actError) closing = false;
 	}
 	const shareURL = $derived(typeof location === 'undefined' ? `/b/${id}` : `${location.origin}/b/${id}`);
 </script>
@@ -131,6 +171,38 @@
 		</section>
 		{#if !d.live}<p class="muted stale" title={d.live_error}>Notes and comments couldn't be read from beads just now; the rest is as of {d.source.read_at?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.</p>{/if}
 
+		{#if canWrite}
+			<section class="act" aria-label="Act on this bead">
+				<h4>Act</h4>
+				<div class="act-row">
+					{#if d.status !== 'closed' && d.status !== 'in_progress'}<button disabled={busy} onclick={claim} title="Assign it to you and start it (bd update --claim)">Claim</button>{/if}
+					{#if d.status === 'closed'}<button disabled={busy} onclick={() => setStatus('open')}>Reopen</button>{/if}
+					{#if d.status === 'in_progress'}<button disabled={busy} onclick={() => setStatus('open')} title="Back to open">Stop</button>{/if}
+					{#if d.status !== 'closed' && d.status !== 'blocked'}<button disabled={busy} onclick={() => setStatus('blocked')}>Block</button>{/if}
+					{#if d.status === 'blocked'}<button disabled={busy} onclick={() => setStatus('open')}>Unblock</button>{/if}
+					{#if d.status !== 'closed'}<button disabled={busy} onclick={() => ((closing = !closing), (reason = ''))} aria-expanded={closing}>Close…</button>{/if}
+				</div>
+				{#if closing}
+					<form class="act-row" onsubmit={close}>
+						<input bind:value={reason} placeholder="Why: what was done" aria-label="Reason for closing" required />
+						<button type="submit" class="primary" disabled={busy || !reason.trim()}>Close bead</button>
+					</form>
+				{/if}
+				<div class="act-row">
+					<label>Priority
+						<select value={d.priority ?? 2} disabled={busy} onchange={(e) => setPriority(Number(e.currentTarget.value))} aria-label="Priority">
+							{#each [0, 1, 2, 3, 4] as p (p)}<option value={p}>P{p}</option>{/each}
+						</select>
+					</label>
+					<form class="who" onsubmit={(e) => { e.preventDefault(); setAssignee(); }}>
+						<input bind:value={assignee} placeholder="nobody" aria-label="Assignee" disabled={busy} />
+						<button type="submit" disabled={busy || assignee.trim() === (d.assignee ?? '')}>Assign</button>
+					</form>
+				</div>
+				{#if actError}<p class="bad" role="alert">{actError}</p>{/if}
+			</section>
+		{/if}
+
 		<section class="actions">
 			<h4>Commands</h4>
 			{#each [['show', `bd show ${d.id}`], ['claim', `bd update ${d.id} --claim`], ['close', `bd close ${d.id} --reason "…"`]] as [k, cmd] (k)}
@@ -179,6 +251,10 @@
 	button.cmd { display: flex; width: 100%; justify-content: space-between; gap: 0.4rem; border: 1px solid var(--line); background: none; border-radius: var(--radius); padding: 0.2rem 0.4rem; margin-bottom: 0.25rem; text-align: left; }
 	button.cmd code { font-size: 0.72rem; overflow-wrap: anywhere; }
 	button.cmd:hover { border-color: var(--muted); }
+	.act-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-bottom: 0.35rem; }
+	.act-row input { flex: 1; min-width: 6rem; }
+	.act-row .who { display: flex; gap: 0.3rem; flex: 1; min-width: 10rem; }
+	.act .bad { color: #cf222e; margin: 0.2rem 0 0; }
 	@media (pointer: coarse) {
 		button.dep { padding: 0.35rem 0.2rem; }
 	}

@@ -5,7 +5,7 @@
 	// look). A bead opens beside the board. The view, the lanes, the filters and the
 	// open bead are in the URL (`pview`, `plane`, the Beads tab's `b*`, `bead`).
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { replaceState, invalidateAll } from '$app/navigation';
 	import BoardLists from '#lib/components/BoardLists.svelte';
 	import BeadView from '#lib/components/BeadView.svelte';
 	import { editURL } from '#lib/format.js';
@@ -16,6 +16,9 @@
 	} from '#lib/beads.js';
 	let { data } = $props();
 	const set = $derived(data.set.slug);
+	// docs-write: cards move, beads can be claimed and closed, edges drawn (the bead gateway).
+	const canWrite = $derived(!!(data.user as { canWrite?: boolean } | null)?.canWrite);
+	const reload = () => invalidateAll();
 
 	type View = 'lists' | 'graph' | 'epics' | 'gaps';
 	const q0 = page.url.searchParams;
@@ -103,13 +106,13 @@
 	<div class="body" class:with-bead={!!openBeadRow}>
 		<div class="main">
 			{#if view === 'lists'}
-				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status"
+				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status" {canWrite} onChanged={reload}
 					laneTitle={(l) => (l.href ? 'Open the document' : '')} onClearFilter={() => ((filter = parseFilter(new URLSearchParams())), writeURL())} />
 			{:else if view === 'graph'}
 				{#await import('#lib/editor/graph/ProjectGraph.svelte')}
 					<p class="muted small" style="padding:1rem">Loading the graph…</p>
 				{:then m}
-					<m.default load={loadGraph} {filter} open={openId} onOpen={openBead} />
+					<m.default load={loadGraph} {filter} open={openId} onOpen={openBead} {canWrite} onChanged={reload} />
 				{/await}
 			{:else if view === 'epics'}
 				<div class="pad">
@@ -164,7 +167,7 @@
 		{#if openBeadRow}
 			<aside class="side" aria-label="Bead">
 				{#key openBeadRow.database + openBeadRow.id}
-					<BeadView database={openBeadRow.database} id={openBeadRow.id} {set} {load}
+					<BeadView database={openBeadRow.database} id={openBeadRow.id} {set} {load} {canWrite} onChanged={reload}
 						onOpen={(_db, id) => openBead({ id })} onBack={() => openBead(null)} />
 				{/key}
 			</aside>

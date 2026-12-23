@@ -789,3 +789,59 @@ test('board links: the set header opens the project board; ?pdoc= narrows it to 
 	await expect(page).not.toHaveURL(/pdoc=/);
 	await expect(board.locator('.card')).toHaveCount(5);
 });
+
+test('writing beads: drag a card to claim and close it, edit priority and assignee, draw and remove a dependency', async ({ page }) => {
+	// The tracker set has real beads in Dolt (the dev backend with dolt and bd on PATH);
+	// every action goes through docver's bead gateway as dan.
+	await page.goto('/s/tracker/board');
+	await page.waitForLoadState('networkidle');
+	const board = page.locator('.board');
+	const cell = (col: string) => board.getByLabel(`No epic: ${col}`, { exact: true });
+	await expect(cell('Ready')).toContainText('Parse the input');
+	await expect(cell('Open')).toContainText('Ship it'); // blocked by tr-parse
+	// Dragged to In progress: claimed by dan.
+	await board.locator('.card', { hasText: 'Parse the input' }).dragTo(cell('In progress'));
+	await expect(board.getByRole('status')).toHaveText('tr-parse claimed');
+	await expect(cell('In progress')).toContainText('Parse the input');
+	await expect(cell('In progress').locator('.card', { hasText: 'Parse the input' })).toContainText('dan');
+	// Dragged to Closed: a reason first; then what it blocked is ready.
+	await board.locator('.card', { hasText: 'Parse the input' }).dragTo(cell('Closed'));
+	const dialog = page.getByRole('dialog', { name: 'Close a bead' });
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Reason for closing').fill('parses everything');
+	await dialog.getByRole('button', { name: 'Close bead' }).click();
+	await expect(cell('Closed')).toContainText('Parse the input');
+	await expect(cell('Closed')).toContainText('parses everything');
+	await expect(cell('Ready')).toContainText('Ship it');
+
+	// The bead view: priority and assignee.
+	await board.locator('.card', { hasText: 'Write the docs' }).locator('button.main').click();
+	const view = page.locator('aside.side .bead-view');
+	await expect(view.locator('h3')).toContainText('Write the docs');
+	await view.getByLabel('Priority').selectOption('0');
+	await expect(view.locator('.facts')).toContainText('P0');
+	await view.getByLabel('Assignee').fill('rita');
+	await view.getByRole('button', { name: 'Assign' }).click();
+	await expect(view.locator('.facts')).toContainText('rita');
+	await expect(board.locator('.card', { hasText: 'Write the docs' })).toContainText('rita');
+
+	// The Graph: drag from a bead's right handle to another to draw "blocks"; click
+	// the arrow to remove it.
+	await page.getByRole('button', { name: 'Graph', exact: true }).click();
+	const edgesNow = page.locator('.svelte-flow__edge.blocks');
+	await expect(page.locator('.bead-node[data-bead="tr-ship"]')).toBeVisible();
+	const before = await edgesNow.count();
+	const handle = (await page.locator('.bead-node[data-bead="tr-docs"] .svelte-flow__handle-right').boundingBox())!;
+	const target = (await page.locator('.bead-node[data-bead="tr-ship"]').boundingBox())!;
+	await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(target.x + 20, target.y + target.height / 2, { steps: 10 });
+	await page.mouse.move(target.x + 8, target.y + target.height / 2, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByRole('status')).toHaveText('tr-docs now blocks tr-ship');
+	await expect(edgesNow).toHaveCount(before + 1);
+	page.once('dialog', (d) => d.accept());
+	await page.locator('.svelte-flow__edge.blocks[data-id*="tr-ship/tr-docs"] .svelte-flow__edge-interaction').click({ force: true });
+	await expect(page.getByRole('status')).toHaveText('tr-docs no longer blocks tr-ship');
+	await expect(edgesNow).toHaveCount(before);
+});

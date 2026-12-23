@@ -4,9 +4,13 @@
 	// document, or epics, documents, assignees of a project). A card opens the bead; a
 	// lane's label goes where the lane says (its href, or onLane); its caret folds it.
 	// The filters apply except status (the columns are that). Bead text is written by
-	// agents: plain text only.
+	// agents: plain text only. With docs-write (canWrite), a card dragged to another
+	// column claims, starts, blocks, reopens or closes it through docver's bead gateway
+	// (7. Writing); by touch, a long press picks it up, as in the sidebar tree.
 	import { SvelteSet } from 'svelte/reactivity';
-	import { BOARD_COLUMNS, boardColumns, glyph, driftText, needsRebase, type Bead, type BeadFilter, type Lane } from '../beads.js';
+	import { BOARD_COLUMNS, boardColumns, glyph, driftText, needsRebase, type Bead, type BeadFilter, type BoardColumn, type Lane } from '../beads.js';
+	import { columnMove, moveText, runMove, type Move } from '../beadActions.js';
+	import { touchDrag } from '../touchDrag.js';
 	interface Props {
 		beads: Bead[]; // all of them, before the filters (for the counts)
 		filter: BeadFilter;
@@ -18,16 +22,92 @@
 		laneTitle?: (l: Lane) => string;
 		onClearFilter: () => void;
 		label: string;
+		canWrite?: boolean; // docs-write: cards can be dragged between columns
+		onChanged?: () => void | Promise<void>; // after a move: reload the beads
 	}
-	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label }: Props = $props();
+	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label, canWrite = false, onChanged }: Props = $props();
 	const cols = $derived(boardColumns(beads, filter));
 	const shown = $derived(BOARD_COLUMNS.reduce((n, c) => n + cols[c.id].length, 0));
 	const total = $derived(new Set(beads.map((b) => b.database + '\n' + b.id)).size);
 	const folded = new SvelteSet<string>();
 	const fold = (s: string) => (folded.has(s) ? folded.delete(s) : folded.add(s));
+
+	// Moving cards between columns.
+	const keyOf = (b: Bead) => b.database + '\n' + b.id;
+	const byKey = $derived(new Map(beads.map((b) => [keyOf(b), b])));
+	let dragging: string | null = $state(null);
+	let over: BoardColumn | null = $state(null);
+	let ghost: { label: string; x: number; y: number } | null = $state(null);
+	let busy: string | null = $state(null);
+	let status = $state('');
+	let failed = $state(false);
+	let closing: { b: Bead; m: Move } | null = $state(null);
+	let reason = $state('');
+	let dialog: HTMLDialogElement | undefined = $state();
+
+	async function act(b: Bead, m: Move, to: BoardColumn, why = '') {
+		busy = keyOf(b);
+		status = '';
+		failed = false;
+		try {
+			await runMove(b, m, why);
+			status = moveText(b.id, m, to);
+			await onChanged?.();
+		} catch (e) {
+			failed = true;
+			status = `${b.id}: ${String((e as Error)?.message ?? e)}`;
+		} finally {
+			busy = null;
+		}
+	}
+	function drop(key: string | null, to: BoardColumn | null) {
+		dragging = over = null;
+		const b = key ? byKey.get(key) : undefined;
+		if (!b || !to || busy) return;
+		const m = columnMove(b, to);
+		if (!m) return;
+		if (m.kind === 'close') {
+			closing = { b, m };
+			reason = '';
+			dialog?.showModal();
+			return;
+		}
+		act(b, m, to);
+	}
+	function confirmClose(e: SubmitEvent) {
+		e.preventDefault();
+		const c = closing;
+		if (!c || !reason.trim()) return;
+		dialog?.close();
+		closing = null;
+		act(c.b, c.m, 'closed', reason.trim());
+	}
+	let board: HTMLElement | undefined = $state();
+	$effect(() => {
+		const el = board;
+		if (!el || !canWrite) return;
+		return touchDrag<BoardColumn>(el, {
+			pick: (t) => {
+				const card = t.closest<HTMLElement>('[data-card]');
+				const b = card ? byKey.get(card.dataset.card!) : undefined;
+				return b ? { key: card!.dataset.card!, label: `${b.id} ${b.title}`.slice(0, 40) } : null;
+			},
+			target: (x, y) => {
+				const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-col]');
+				return cell && el.contains(cell) ? (cell.dataset.col as BoardColumn) : null;
+			},
+			onPick: (k) => (dragging = k),
+			onGhost: (g) => (ghost = g),
+			onOver: (c) => (over = c),
+			onDrop: (k, c) => drop(k, c),
+			onCancel: () => (dragging = over = null),
+			sideways: true
+		});
+	});
 </script>
 
-<div class="board" aria-label={label}>
+<div class="board" aria-label={label} bind:this={board}>
+	{#if status}<div class={['status small', { bad: failed }]} role="status">{status}</div>{/if}
 	{#if shown < total}
 		<div class="hidden small muted">{total - shown} hidden by the filters · <button class="link" onclick={onClearFilter}>clear</button></div>
 	{/if}
@@ -49,9 +129,15 @@
 			</div>
 			{#if !folded.has(l.key)}
 				{#each BOARD_COLUMNS as c (c.id)}
-					<div class="cell {c.id}" aria-label="{l.label}: {c.label}">
+					<div class={['cell', c.id, { 'drop-into': dragging !== null && over === c.id }]} aria-label="{l.label}: {c.label}" data-col={c.id}
+						ondragover={(e) => { if (dragging) { e.preventDefault(); over = c.id; } }}
+						ondragleave={() => { if (over === c.id) over = null; }}
+						ondrop={(e) => { e.preventDefault(); drop(dragging, c.id); }}>
 						{#each l.cols[c.id] as b (b.database + b.id)}
-							<div class={['card', b.status, { open: open === b.id }]}>
+							<div class={['card', b.status, { open: open === b.id, dragging: dragging === keyOf(b), busy: busy === keyOf(b) }]}
+								data-card={keyOf(b)} draggable={canWrite && !busy}
+								ondragstart={(e) => { dragging = keyOf(b); e.dataTransfer?.setData('text/plain', b.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; }}
+								ondragend={() => (dragging = over = null)}>
 								<button class="main" onclick={() => onOpen(b)} title="Open the bead">
 									<span class="top small"><span class="g">{glyph(b.status)}</span><code>{b.id}</code>
 										{#if b.priority !== undefined && b.priority !== null}<span class="p">P{b.priority}</span>{/if}
@@ -71,7 +157,21 @@
 			<div class="none small muted">No beads match the filters.</div>
 		{/each}
 	</div>
+	{#if ghost}<div class="ghost small" style="left:{ghost.x}px;top:{ghost.y}px">{ghost.label}</div>{/if}
 </div>
+
+<dialog bind:this={dialog} class="close-dialog" aria-label="Close a bead" onclose={() => (closing = null)}>
+	<form onsubmit={confirmClose}>
+		<p class="small">Close <code>{closing?.b.id}</code> {closing?.b.title}</p>
+		<label class="small">Why: what was done, or why it's no longer needed
+			<input bind:value={reason} required placeholder="Reason" aria-label="Reason for closing" />
+		</label>
+		<div class="row">
+			<button type="button" onclick={() => dialog?.close()}>Cancel</button>
+			<button type="submit" class="primary" disabled={!reason.trim()}>Close bead</button>
+		</div>
+	</form>
+</dialog>
 
 <style>
 	.board { min-height: 0; min-width: 0; overflow: auto; padding: 0.8rem 1rem 30vh; background: var(--bg2); }
@@ -91,6 +191,16 @@
 	.card { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 0.45rem; overflow: hidden; }
 	.card.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.card.closed { opacity: 0.65; }
+	.card[draggable='true'] { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+	.card.dragging, .card.busy { opacity: 0.4; }
+	.cell.drop-into { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--radius); min-height: 3rem; }
+	.status { margin-bottom: 0.5rem; color: var(--muted); }
+	.status.bad { color: #cf222e; }
+	.ghost { position: fixed; z-index: 40; transform: translate(-50%, -140%); pointer-events: none; padding: 0.25rem 0.6rem; border-radius: var(--radius); background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); white-space: nowrap; }
+	.close-dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); max-width: min(28rem, 92vw); }
+	.close-dialog label { display: block; }
+	.close-dialog input { display: block; width: 100%; margin-top: 0.3rem; }
+	.close-dialog .row { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.8rem; }
 	.card button.main { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; color: var(--fg); }
 	.main { padding: 0.45rem 0.55rem 0.3rem; }
 	.main:hover { background: var(--bg2); }

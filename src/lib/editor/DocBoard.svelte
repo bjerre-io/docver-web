@@ -12,8 +12,10 @@
 		onOpen: (b: Bead) => void;
 		onSection: (slug: string) => void;
 		onClearFilter: () => void;
+		canWrite?: boolean;
+		onChanged?: () => void | Promise<void>;
 	}
-	let { beads, filter, headings, open, onOpen, onSection, onClearFilter }: Props = $props();
+	let { beads, filter, headings, open, onOpen, onSection, onClearFilter, canWrite = false, onChanged }: Props = $props();
 	const headingText = $derived(new Map(headings.map((h) => [h.slug, h.text])));
 	const lanes: Lane[] = $derived(
 		boardLanes(beads, filter, headings.map((h) => h.slug)).map((l) => ({
@@ -24,5 +26,5 @@
 	);
 </script>
 
-<BoardLists {beads} {filter} {lanes} {open} {onOpen} {onClearFilter} label="Beads of this document by status and section" lanePrefix="§ "
+<BoardLists {beads} {filter} {lanes} {open} {onOpen} {onClearFilter} {canWrite} {onChanged} label="Beads of this document by status and section" lanePrefix="§ "
 	onLane={(l) => onSection(l.section ?? '')} laneTitle={(l) => (l.gone ? 'This heading is gone from the document' : 'Show it in the document')} />
