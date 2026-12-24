@@ -9,6 +9,7 @@
 	import { claimBead, closeBead, updateBead } from '../beadActions.js';
 	import { glyph, statusText, driftText, depGroups, type BeadDetail } from '../beads.js';
 	import { acceptanceItems, beadMarkdown, eventText, type BeadEvent } from '../beadText.js';
+	import { duration, modelName, usd, type Session } from '../sessions.js';
 	interface Props {
 		database: string;
 		id: string;
@@ -92,6 +93,20 @@
 			.then((x) => { if (!cancelled) events = Array.isArray(x) ? x : null; }, () => {});
 		return () => (cancelled = true);
 	});
+	// Sessions and cost (docver changes/agent-runs.md): the agent sessions that worked
+	// this bead and what of each it owns; hidden when there are none.
+	let sessions = $state(null as Session[] | null);
+	$effect(() => {
+		const cur = d;
+		sessions = null;
+		if (!cur) return;
+		let cancelled = false;
+		fetch(`/api/v1/sessions?database=${encodeURIComponent(cur.database)}&bead=${encodeURIComponent(cur.id)}`, { credentials: 'same-origin' })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((x) => { if (!cancelled) sessions = Array.isArray(x?.sessions) ? x.sessions : null; }, () => {});
+		return () => (cancelled = true);
+	});
+	const sessionsCost = $derived(sessions ? sessions.reduce((a, x) => a + (x.bead_cost_usd ?? 0), 0) : 0);
 	const shownEvents = $derived(events ? (allEvents ? events : events.slice(0, 10)) : []);
 	// The section it implements, quoted at the bead's base (docver_sha), folded after ten lines.
 	let quote = $state(null as { content: string; at: string } | null);
@@ -269,6 +284,21 @@
 			{/each}
 			{#if d.comments.length > 5}<button class="link" onclick={() => (allComments = !allComments)}>{allComments ? 'Fewer' : `All ${d.comments.length}`}</button>{/if}
 		</section>
+		{#if sessions?.length}
+			<section class="sessions" aria-label="Sessions">
+				<h4>Sessions <span class="muted" data-testid="bead-cost">{usd(sessionsCost)}</span></h4>
+				<ul>
+					{#each sessions as x (x.id)}
+						<li>
+							<a href="/sessions/{encodeURIComponent(x.id)}">{x.agent}</a>
+							<span class="muted">· {x.models.map(modelName).join(', ')} · <span title={x.started_at}>{ago(x.started_at)}</span>{x.ended_at ? ` · ${duration(x.started_at, x.ended_at)}` : ''}</span>
+							{#if x.bead_cost_usd}<span class="cost">{usd(x.bead_cost_usd)}</span>{:else}<span class="muted">mentioned</span>{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
 		{#if events?.length}
 			<section class="timeline" aria-label="Timeline">
 				<h4>Timeline</h4>
@@ -358,6 +388,9 @@
 	.check { list-style: none; padding: 0; margin: 0; }
 	.check li { display: flex; gap: 0.4rem; align-items: baseline; margin-bottom: 0.2rem; }
 	.timeline ol { list-style: none; padding: 0; margin: 0; }
+	.sessions ul { list-style: none; padding: 0; margin: 0; }
+	.sessions li { margin-bottom: 0.2rem; }
+	.sessions .cost { float: right; font-variant-numeric: tabular-nums; }
 	.timeline li { margin-bottom: 0.2rem; }
 	.dep-group { margin-bottom: 0.3rem; }
 	.dl { font-size: 0.72rem; }

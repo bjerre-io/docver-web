@@ -845,6 +845,44 @@ test('board v2: a card and the bead view explain a bead', async ({ page }) => {
 	await expect(timeline).toContainText('dan');
 });
 
+test('agent runs: a bead’s sessions and cost, the session and its transcript, personal tokens', async ({ page }) => {
+	// The dev backend's session dev-session-1 claimed tr-ship: 200k input and 20k output,
+	// then 1M cache reads and 10k output on Opus 5.5 = $0.80 + $0.40 + $0.20 + $0.20 = $1.60.
+	await page.goto('/s/tracker/board');
+	await page.waitForLoadState('networkidle');
+	const card = page.locator('.board .card', { hasText: 'Ship it' });
+	await expect(card.locator('.cost')).toHaveText('$1.60');
+	await card.locator('button.main').click();
+	const sessions = page.locator('.bead-view').getByRole('region', { name: 'Sessions' });
+	await expect(sessions.getByTestId('bead-cost')).toHaveText('$1.60');
+	await expect(sessions).toContainText('Opus 5.5');
+	await sessions.getByRole('link', { name: 'claude-code' }).click();
+	await expect(page).toHaveURL(/\/sessions\/dev-session-1$/);
+	await expect(page.getByTestId('session-cost')).toHaveText('$1.60');
+	const beads = page.getByRole('region', { name: 'Beads' });
+	await expect(beads).toContainText('tr-ship');
+	await expect(beads).toContainText('claimed');
+	await expect(beads).toContainText('tr-parse'); // mentioned
+	const tr = page.getByRole('region', { name: 'Transcript' });
+	await expect(tr).toContainText('Ship tr-ship: tag and publish v1.');
+	await expect(tr).toContainText('→ Bash');
+	await tr.getByLabel('Find in the transcript').fill('tagging');
+	await expect(tr.locator('.items li')).toHaveCount(1);
+
+	// Tokens: made once, shown once, revoked.
+	await page.goto('/tokens');
+	await page.waitForLoadState('networkidle');
+	await page.getByLabel('Name').fill('e2e laptop');
+	await page.getByRole('button', { name: 'Make a token' }).click();
+	await expect(page.getByTestId('new-token')).toHaveText(/^dvp_[A-Za-z0-9_-]{40,}$/);
+	await page.reload();
+	await expect(page.getByTestId('new-token')).toHaveCount(0);
+	const row = page.getByRole('table', { name: 'Your tokens' }).getByRole('row', { name: /e2e laptop/ });
+	await expect(row).toContainText('never');
+	await row.getByRole('button', { name: 'Revoke e2e laptop' }).click();
+	await expect(row).toContainText('revoked');
+});
+
 test('writing beads: drag a card to claim and close it, edit priority and assignee, draw and remove a dependency', async ({ page }) => {
 	// The tracker set has real beads in Dolt (the dev backend with dolt and bd on PATH);
 	// every action goes through docver's bead gateway as dan.

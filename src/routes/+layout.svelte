@@ -23,7 +23,7 @@
 			<input name="q" placeholder="Search all documents" aria-label="Search all documents" />
 		</form>
 		<span class="spacer"></span>
-		<span class="who muted small" title={data.user.groups.join(', ')}>{data.user.name}</span>
+		<a class="who muted small" href="/tokens" title="{data.user.groups.join(', ')} · personal tokens">{data.user.name}</a>
 		<form method="POST" action="/auth/logout"><button>Sign out</button></form>
 	</header>
 {/if}

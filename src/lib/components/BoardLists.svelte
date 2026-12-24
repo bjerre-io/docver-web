@@ -9,6 +9,7 @@
 	// (7. Writing); by touch, a long press picks it up, as in the sidebar tree.
 	import { SvelteSet } from 'svelte/reactivity';
 	import { ago } from '../format.js';
+	import { usd } from '../sessions.js';
 	import { BOARD_COLUMNS, boardColumns, cardFacts, glyph, driftText, needsRebase, type Bead, type BeadFilter, type BoardColumn, type Lane } from '../beads.js';
 	import { columnMove, moveText, runMove, type Move } from '../beadActions.js';
 	import { touchDrag } from '../touchDrag.js';
@@ -29,8 +30,9 @@
 		onChanged?: () => void | Promise<void>; // after a move: reload the beads
 		all?: Bead[]; // every bead known, to name a card's epic and blockers (default: beads)
 		showWhere?: boolean; // name the section a card implements (the project board)
+		costs?: Map<string, number>; // database\nid → its sessions' cost, epics rolled up
 	}
-	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label, canWrite = false, onChanged, all, showWhere = false }: Props = $props();
+	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label, canWrite = false, onChanged, all, showWhere = false, costs }: Props = $props();
 	// Cards explain themselves (docver changes/board-v2.md 4); bead text stays plain text.
 	const known = $derived(new Map((all ?? beads).map((b) => [b.database + '\n' + b.id, b])));
 	const facts = $derived(new Map(beads.map((b) => [b.database + '\n' + b.id, cardFacts(b, known, showWhere)])));
@@ -177,7 +179,7 @@
 										<span class="labels">{#each facts.get(keyOf(b))!.labels as l (l)}<span class="label">{l}</span>{/each}{#if facts.get(keyOf(b))!.moreLabels}<span class="label more" title={(b.labels ?? []).slice(3).join(', ')}>+{facts.get(keyOf(b))!.moreLabels}</span>{/if}</span>
 									{/if}
 									<span class="who small muted">
-										{#if c.id === 'closed' && b.close_reason}{b.close_reason}{:else}{#if b.assignee}<span>{b.assignee}</span>{/if}{#if age(b)}<span class="age" title="Created {b.created_at}">{age(b)}</span>{/if}{/if}
+										{#if c.id === 'closed' && b.close_reason}{b.close_reason}{:else}{#if b.assignee}<span>{b.assignee}</span>{/if}{#if age(b)}<span class="age" title="Created {b.created_at}">{age(b)}</span>{/if}{/if}{#if costs?.get(keyOf(b))}<span class="cost" title="API-equivalent cost of its agent sessions">{usd(costs.get(keyOf(b)))}</span>{/if}
 									</span>
 								</button>
 								{#if facts.get(keyOf(b))!.waits.length}
@@ -253,6 +255,7 @@
 	.who { display: flex; gap: 0.5rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.who:empty { display: none; }
 	.who .age { margin-left: auto; }
+	.who .cost { font-variant-numeric: tabular-nums; color: var(--fg); }
 	.sum { display: block; margin-top: 0.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.ctx { display: flex; flex-wrap: wrap; gap: 0 0.6rem; margin-top: 0.15rem; }
 	.ctx span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

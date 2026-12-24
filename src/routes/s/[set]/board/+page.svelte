@@ -16,6 +16,7 @@
 		LANES, scopeToDoc, beadGaps, epicSummaries, facets, glyph, parseFilter, projectLanes, uniqueBeads, writeFilter, driftText,
 		type Bead, type BeadDetail, type BeadFilter, type LaneBy
 	} from '#lib/beads.js';
+	import { rollUp, usd, type BeadCost } from '#lib/sessions.js';
 	let { data } = $props();
 	const set = $derived(data.set.slug);
 	// docs-write: cards move, beads can be claimed and closed, edges drawn (the bead gateway).
@@ -64,6 +65,21 @@
 	const gaps = $derived(beadGaps(all));
 	const openBeadRow = $derived(openId ? one.find((b) => b.id.toLowerCase() === openId!.toLowerCase()) ?? null : null);
 	const pct = (n: number, t: number) => (t ? Math.round((100 * n) / t) : 0);
+
+	// Cost (docver changes/agent-runs.md, 5. Cost): each database's bead costs, rolled up
+	// to epics; reloaded with the beads.
+	let rawCosts = $state(new Map<string, number>());
+	$effect(() => {
+		void beadTick;
+		const dbs = [...new Set(data.beads.map((b: Bead) => b.database))];
+		let cancelled = false;
+		Promise.all(dbs.map((db) => fetch(`/api/v1/sessions/costs?database=${encodeURIComponent(db)}`, { credentials: 'same-origin' })
+			.then((r) => (r.ok ? r.json() : { beads: [] }))
+			.then((x) => (x.beads ?? []).map((c: BeadCost) => [db + '\n' + c.bead_id, c.cost_usd] as [string, number]), () => [])))
+			.then((rows) => { if (!cancelled) rawCosts = new Map(rows.flat()); });
+		return () => (cancelled = true);
+	});
+	const costs = $derived(rollUp(rawCosts, new Map(one.filter((b) => b.parent).map((b) => [b.database + '\n' + b.id, b.database + '\n' + b.parent]))));
 
 	async function loadGraph(): Promise<BeadGraph> {
 		const r = await fetch(`/api/v1/sets/${encodeURIComponent(set)}/beads/graph?linked=any`, { credentials: 'same-origin' });
@@ -119,7 +135,7 @@
 	<div class="body" class:with-bead={!!openBeadRow}>
 		<div class="main">
 			{#if view === 'lists'}
-				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status" {canWrite} onChanged={reload} {all} showWhere
+				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status" {canWrite} onChanged={reload} {all} showWhere {costs}
 					laneTitle={(l) => (l.href ? 'Open the document' : '')} onClearFilter={() => ((filter = parseFilter(new URLSearchParams())), writeURL())} />
 			{:else if view === 'graph'}
 				{#await import('#lib/editor/graph/ProjectGraph.svelte')}
@@ -147,6 +163,7 @@
 								{#if e.ready}<span class="ok">· {e.ready} ready</span>{/if}
 								{#if e.waiting}<span class="muted">· {e.waiting} waiting</span>{/if}
 								{#if e.drift}<span class="bad" title="Their design moved on">· ⟲ {e.drift}</span>{/if}
+								{#if costs.get(e.epic.database + '\n' + e.epic.id)}<span class="muted" title="API-equivalent cost of its beads' agent sessions">· {usd(costs.get(e.epic.database + '\n' + e.epic.id))}</span>{/if}
 								<span class="spacer"></span>
 								<button class="link" onclick={() => ((laneBy = 'epic'), (filter = parseFilter(new URLSearchParams())), setView('lists'))}>On the board</button>
 							</div>
