@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopeToDoc, docProgress, beadGaps, epicSummaries, projectLanes, boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
+import { cardFacts, scopeToDoc, docProgress, beadGaps, epicSummaries, projectLanes, boardColumns, boardLanes, viewParam, beadIdRegex, beadTarget, findBeadIds, beadParam, databaseFor, depGroups, bySection, chip, glyph, groupBeads, isBeadID, matches, parseFilter, tabCount, wantsBeadsTab, writeFilter, type Bead } from './beads.js';
 
 const b = (id: string, section: string, status = 'open', drift: Bead['drift'] = 'current'): Bead => ({
 	database: 'docver',
@@ -205,5 +205,22 @@ describe('board links', () => {
 	});
 	it('counts a document’s beads, epics left out', () => {
 		expect(docProgress(scopeToDoc(beads, 'changes/x.md'))).toEqual({ closed: 1, total: 2 });
+	});
+});
+
+describe('cards (board v2, 4)', () => {
+	const base = { database: 'db', title: 'T', status: 'open', issue_type: 'task', ready: false, updated_at: '', ref: 'docver:s/spec/pay.md#refunds', path: 'spec/pay.md', section: 'refunds', heading: 'Refunds', role: 'spec', drift: 'current' } as const;
+	const epic = { ...base, id: 'dv-e', title: 'Payments', issue_type: 'epic' };
+	const byId = new Map([['db\ndv-e', epic as Bead]]);
+	it('shows the summary, three labels and how many more, the epic, where, and open blockers', () => {
+		const f = cardFacts({ ...base, id: 'dv-1', summary: 'Pay back what was charged', labels: ['a', 'b', 'c', 'd', 'e'], parent: 'dv-e', blocked_by: ['dv-2'] } as Bead, byId, true);
+		expect(f).toEqual({ summary: 'Pay back what was charged', labels: ['a', 'b', 'c'], moreLabels: 2, epic: 'Payments', where: 'pay › Refunds', waits: ['dv-2'] });
+	});
+	it('leaves out what the board already says, a summary equal to the title, and a closed bead\u2019s blockers', () => {
+		const f = cardFacts({ ...base, id: 'dv-1', status: 'closed', summary: 'T', parent: 'dv-x', blocked_by: ['dv-2'] } as Bead, byId, false);
+		expect(f).toMatchObject({ summary: '', epic: 'dv-x', where: '', waits: [], moreLabels: 0 });
+	});
+	it('shows the summary as plain text', () => {
+		expect(cardFacts({ ...base, id: 'dv-1', summary: 'Tag **v1** with `git tag`, see [the plan](https://x.y)' } as Bead, byId, false).summary).toBe('Tag v1 with git tag, see the plan');
 	});
 });

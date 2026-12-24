@@ -8,7 +8,8 @@
 	// column claims, starts, blocks, reopens or closes it through docver's bead gateway
 	// (7. Writing); by touch, a long press picks it up, as in the sidebar tree.
 	import { SvelteSet } from 'svelte/reactivity';
-	import { BOARD_COLUMNS, boardColumns, glyph, driftText, needsRebase, type Bead, type BeadFilter, type BoardColumn, type Lane } from '../beads.js';
+	import { ago } from '../format.js';
+	import { BOARD_COLUMNS, boardColumns, cardFacts, glyph, driftText, needsRebase, type Bead, type BeadFilter, type BoardColumn, type Lane } from '../beads.js';
 	import { columnMove, moveText, runMove, type Move } from '../beadActions.js';
 	import { touchDrag } from '../touchDrag.js';
 	import { movedCards } from '../liveEvents.js';
@@ -26,8 +27,17 @@
 		label: string;
 		canWrite?: boolean; // docs-write: cards can be dragged between columns
 		onChanged?: () => void | Promise<void>; // after a move: reload the beads
+		all?: Bead[]; // every bead known, to name a card's epic and blockers (default: beads)
+		showWhere?: boolean; // name the section a card implements (the project board)
 	}
-	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label, canWrite = false, onChanged }: Props = $props();
+	let { beads, filter, lanes, open, onOpen, onLane, lanePrefix = '', laneTitle = () => '', onClearFilter, label, canWrite = false, onChanged, all, showWhere = false }: Props = $props();
+	// Cards explain themselves (docver changes/board-v2.md 4); bead text stays plain text.
+	const known = $derived(new Map((all ?? beads).map((b) => [b.database + '\n' + b.id, b])));
+	const facts = $derived(new Map(beads.map((b) => [b.database + '\n' + b.id, cardFacts(b, known, showWhere)])));
+	const age = (b: Bead) => (b.created_at ? ago(b.created_at) : '');
+	function openId(b: Bead, id: string) {
+		onOpen(known.get(b.database + '\n' + id) ?? ({ ...b, id, title: id } as Bead));
+	}
 	const cols = $derived(boardColumns(beads, filter));
 	const shown = $derived(BOARD_COLUMNS.reduce((n, c) => n + cols[c.id].length, 0));
 	const total = $derived(new Set(beads.map((b) => b.database + '\n' + b.id)).size);
@@ -159,10 +169,20 @@
 										{#if needsRebase(b)}<span class="drift" title={b.drift ? driftText[b.drift as keyof typeof driftText] : ''}>⟲</span>{/if}
 									</span>
 									<span class="t">{b.title}</span>
-									{#if b.assignee || (c.id === 'closed' && b.close_reason)}
-										<span class="who small muted">{c.id === 'closed' && b.close_reason ? b.close_reason : b.assignee}</span>
+									{#if facts.get(keyOf(b))!.summary}<span class="sum small muted">{facts.get(keyOf(b))!.summary}</span>{/if}
+									{#if facts.get(keyOf(b))!.epic || facts.get(keyOf(b))!.where}
+										<span class="ctx small muted">{#if facts.get(keyOf(b))!.epic}<span class="epic" title="Epic">◆ {facts.get(keyOf(b))!.epic}</span>{/if}{#if facts.get(keyOf(b))!.where}<span class="where" title="The section it implements">§ {facts.get(keyOf(b))!.where}</span>{/if}</span>
 									{/if}
+									{#if facts.get(keyOf(b))!.labels.length}
+										<span class="labels">{#each facts.get(keyOf(b))!.labels as l (l)}<span class="label">{l}</span>{/each}{#if facts.get(keyOf(b))!.moreLabels}<span class="label more" title={(b.labels ?? []).slice(3).join(', ')}>+{facts.get(keyOf(b))!.moreLabels}</span>{/if}</span>
+									{/if}
+									<span class="who small muted">
+										{#if c.id === 'closed' && b.close_reason}{b.close_reason}{:else}{#if b.assignee}<span>{b.assignee}</span>{/if}{#if age(b)}<span class="age" title="Created {b.created_at}">{age(b)}</span>{/if}{/if}
+									</span>
 								</button>
+								{#if facts.get(keyOf(b))!.waits.length}
+									<div class="waits small">waits for {#each facts.get(keyOf(b))!.waits as w, i (w)}{#if i}, {/if}<button class="link" onclick={() => openId(b, w)} title="Open {w}">{w}</button>{/each}</div>
+								{/if}
 							</div>
 						{/each}
 					</div>
@@ -230,7 +250,17 @@
 	.closed .g { color: #2da44e; }
 	.blocked .g { color: #cf222e; }
 	.t { display: block; margin-top: 0.15rem; line-height: 1.3; overflow-wrap: anywhere; }
-	.who { display: block; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.who { display: flex; gap: 0.5rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.who:empty { display: none; }
+	.who .age { margin-left: auto; }
+	.sum { display: block; margin-top: 0.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.ctx { display: flex; flex-wrap: wrap; gap: 0 0.6rem; margin-top: 0.15rem; }
+	.ctx span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+	.ctx .epic { color: var(--accent); }
+	.labels { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.25rem; }
+	.label { font-size: 0.68rem; padding: 0 0.35rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+	.waits { padding: 0.2rem 0.55rem 0.35rem; color: #cf222e; border-top: 1px dashed var(--line); }
+	.waits .link { font-size: inherit; }
 	@media (pointer: coarse) {
 		.main { padding: 0.6rem 0.6rem 0.4rem; }
 		.lane-head button { padding: 0.4rem 0.4rem; }

@@ -817,6 +817,34 @@ test('board links: the set header opens the project board; ?pdoc= narrows it to 
 	await expect(board.locator('.card')).toHaveCount(5);
 });
 
+test('board v2: a card and the bead view explain a bead', async ({ page }) => {
+	// tr-ship (the dev backend's tracker set): a Markdown description, acceptance as a
+	// list, four labels, its base commit; blocked by tr-parse (docver changes/board-v2.md 4).
+	await page.goto('/s/tracker/board');
+	await page.waitForLoadState('networkidle');
+	const board = page.locator('.board');
+	const card = board.locator('.card', { hasText: 'Ship it' });
+	await expect(card.locator('.sum')).toContainText('Tag and publish');
+	await expect(card.locator('.label')).toHaveText(['area:release', 'docs', 'later', '+1']); // bd keeps labels sorted
+	await expect(card.locator('.waits')).toContainText('waits for tr-parse');
+	await expect(card.locator('.age')).toBeVisible();
+	await card.locator('.waits').getByRole('button', { name: 'tr-parse' }).click();
+	const view = page.locator('.bead-view');
+	await expect(view.locator('h3')).toContainText('Parse the input');
+	await card.locator('button.main').click();
+	await expect(view.locator('h3')).toContainText('Ship it');
+	await expect(view.getByRole('region', { name: "Why it isn't ready" })).toContainText('Parse the input');
+	await expect(view.locator('.md strong')).toHaveText('v1');
+	await expect(view.locator('div.md', { hasText: 'Tag and publish' })).toContainText('<b>not bold</b>'); // a tag stays text
+	const checks = view.getByRole('list', { name: 'Acceptance criteria' }).locator('input[type=checkbox]');
+	await expect(checks).toHaveCount(2);
+	await expect(checks.first()).not.toBeChecked();
+	await expect(view.getByRole('region', { name: 'The section it implements' })).toContainText('Ship it.');
+	const timeline = view.getByRole('region', { name: 'Timeline' });
+	await expect(timeline).toContainText('created');
+	await expect(timeline).toContainText('dan');
+});
+
 test('writing beads: drag a card to claim and close it, edit priority and assignee, draw and remove a dependency', async ({ page }) => {
 	// The tracker set has real beads in Dolt (the dev backend with dolt and bd on PATH);
 	// every action goes through docver's bead gateway as dan.

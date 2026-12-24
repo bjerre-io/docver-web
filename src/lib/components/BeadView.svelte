@@ -5,9 +5,10 @@
 	// close, through docver's bead gateway as the user (7. Writing). Bead text is
 	// written by agents: plain text only.
 	import { untrack } from 'svelte';
-	import { editURL, ago } from '../format.js';
+	import { editURL, ago, enc } from '../format.js';
 	import { claimBead, closeBead, updateBead } from '../beadActions.js';
 	import { glyph, statusText, driftText, depGroups, type BeadDetail } from '../beads.js';
+	import { acceptanceItems, beadMarkdown, eventText, type BeadEvent } from '../beadText.js';
 	interface Props {
 		database: string;
 		id: string;
@@ -49,6 +50,65 @@
 		if (!cur) return;
 		load(cur.database, cur.id).then((x) => { if (x.id === id) d = x; }, () => {});
 	});
+
+	// Board v2 (docver changes/board-v2.md 4): a bead that explains itself.
+	// Why isn't it ready: the open blockers, nearest first; a blocker that is itself
+	// blocked has its own beneath it (at most three deep and twelve beads).
+	type Why = { id: string; title: string; status: string; depth: number };
+	let why = $state([] as Why[]);
+	$effect(() => {
+		const cur = d;
+		why = [];
+		if (!cur || cur.status === 'closed' || cur.ready || !cur.blocked_by?.length) return;
+		const db = cur.database;
+		let cancelled = false;
+		(async () => {
+			const out: Why[] = [];
+			const seen = new Set([cur.id]);
+			const walk = async (ids: string[], depth: number) => {
+				for (const bid of ids) {
+					if (seen.has(bid) || out.length >= 12) continue;
+					seen.add(bid);
+					const x = await load(db, bid).catch(() => null);
+					out.push({ id: bid, title: x?.title ?? bid, status: x?.status ?? '', depth });
+					if (x?.blocked_by?.length && depth < 2) await walk(x.blocked_by, depth + 1);
+				}
+			};
+			await walk(cur.blocked_by!, 0);
+			if (!cancelled) why = out;
+		})();
+		return () => (cancelled = true);
+	});
+	// Timeline: bd's audit events through docver (newest first), folded after ten.
+	let events = $state(null as BeadEvent[] | null);
+	let allEvents = $state(false);
+	$effect(() => {
+		const cur = d;
+		events = null;
+		if (!cur) return;
+		let cancelled = false;
+		fetch(`/api/v1/beads/${encodeURIComponent(cur.database)}/${encodeURIComponent(cur.id)}/history`, { credentials: 'same-origin' })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((x) => { if (!cancelled) events = Array.isArray(x) ? x : null; }, () => {});
+		return () => (cancelled = true);
+	});
+	const shownEvents = $derived(events ? (allEvents ? events : events.slice(0, 10)) : []);
+	// The section it implements, quoted at the bead's base (docver_sha), folded after ten lines.
+	let quote = $state(null as { content: string; at: string } | null);
+	let fullQuote = $state(false);
+	$effect(() => {
+		const r = d?.refs.find((x) => x.role === 'spec' && x.section && x.docver_sha && x.drift !== 'orphaned');
+		quote = null;
+		fullQuote = false;
+		if (!r) return;
+		let cancelled = false;
+		fetch(`/api/v1/sets/${encodeURIComponent(r.set)}/files/${enc(r.path)}?ref=${encodeURIComponent(r.docver_sha!)}&section=${encodeURIComponent(r.section)}`, { credentials: 'same-origin' })
+			.then((x) => (x.ok ? x.json() : null))
+			.then((x) => { if (!cancelled && x?.content) quote = { content: x.content, at: r.docver_sha! }; }, () => {});
+		return () => (cancelled = true);
+	});
+	const quoteLines = $derived(quote ? quote.content.split('\n') : []);
+	const acceptance = $derived(d?.acceptance ? acceptanceItems(d.acceptance) : []);
 
 	const groups = $derived(d ? depGroups(d) : []);
 	let allComments = $state(false);
@@ -150,9 +210,36 @@
 			{/each}
 		</section>
 
-		{#if d.description}<section><h4>Description</h4><p class="text">{d.description}</p></section>{/if}
-		{#if d.acceptance}<section><h4>Acceptance</h4><p class="text">{d.acceptance}</p></section>{/if}
-		{#if d.design}<section><h4>Design</h4><p class="text">{d.design}</p></section>{/if}
+		{#if why.length}
+			<section class="why" aria-label="Why it isn't ready">
+				<h4>Why isn't it ready?</h4>
+				<p class="muted">It waits for:</p>
+				{#each why as w (w.id)}
+					<button class="dep {w.status}" style="margin-left:{w.depth * 1.1}rem" disabled={!onOpen} onclick={() => onOpen?.(d!.database, w.id)} title="{w.id}{w.status ? ` · ${statusText[w.status] ?? w.status}` : ''}">
+						<span class="g">{w.status ? glyph(w.status) : '?'}</span><span class="t">{w.depth ? '↳ ' : ''}{w.title}</span><code>{w.id}</code>
+					</button>
+				{/each}
+			</section>
+		{/if}
+
+		{#if quote}
+			<section class="quote" aria-label="The section it implements">
+				<h4>The section it implements <span class="muted">at {quote.at.slice(0, 7)}</span></h4>
+				<blockquote class="md">{@html beadMarkdown(fullQuote ? quote.content : quoteLines.slice(0, 10).join('\n'))}</blockquote>
+				{#if quoteLines.length > 10}<button class="link" onclick={() => (fullQuote = !fullQuote)}>{fullQuote ? 'Less' : `All ${quoteLines.length} lines`}</button>{/if}
+			</section>
+		{/if}
+
+		{#if d.description}<section><h4>Description</h4><div class="md">{@html beadMarkdown(d.description)}</div></section>{/if}
+		{#if acceptance.length}
+			<section>
+				<h4>Acceptance</h4>
+				<ul class="check" aria-label="Acceptance criteria">
+					{#each acceptance as a, i (i)}<li><input type="checkbox" disabled checked={d.status === 'closed'} aria-label={a} /> <span>{a}</span></li>{/each}
+				</ul>
+			</section>
+		{/if}
+		{#if d.design}<section><h4>Design</h4><div class="md">{@html beadMarkdown(d.design)}</div></section>{/if}
 
 		{#if groups.length}
 			<section>
@@ -172,7 +259,7 @@
 			</section>
 		{/if}
 
-		{#if d.notes}<section><h4>Notes</h4><p class="text">{d.notes}</p></section>{/if}
+		{#if d.notes}<section><h4>Notes</h4><div class="md">{@html beadMarkdown(d.notes)}</div></section>{/if}
 		<section>
 			<h4>Comments{d.comments.length ? ` (${d.comments.length})` : ''}</h4>
 			{#each comments as c, i (i)}
@@ -182,6 +269,17 @@
 			{/each}
 			{#if d.comments.length > 5}<button class="link" onclick={() => (allComments = !allComments)}>{allComments ? 'Fewer' : `All ${d.comments.length}`}</button>{/if}
 		</section>
+		{#if events?.length}
+			<section class="timeline" aria-label="Timeline">
+				<h4>Timeline</h4>
+				<ol>
+					{#each shownEvents as e (e.id)}
+						<li><span class="what">{eventText(e)}</span> <span class="muted">· {e.actor} · <span title={e.created_at}>{ago(e.created_at)}</span></span></li>
+					{/each}
+				</ol>
+				{#if events.length > 10}<button class="link" onclick={() => (allEvents = !allEvents)}>{allEvents ? 'Fewer' : `All ${events.length}`}</button>{/if}
+			</section>
+		{/if}
 		{#if !d.live}<p class="muted stale" title={d.live_error}>Notes and comments couldn't be read from beads just now; the rest is as of {d.source.read_at?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.</p>{/if}
 
 		{#if canWrite}
@@ -250,6 +348,17 @@
 	.ref .cmp { font-size: 0.72rem; margin-left: 0.3rem; }
 	.item { font-size: 0.72rem; }
 	.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+	.md { overflow-wrap: anywhere; }
+	.md :global(p) { margin: 0 0 0.45rem; }
+	.md :global(ul), .md :global(ol) { margin: 0 0 0.45rem; padding-left: 1.2rem; }
+	.md :global(pre) { overflow: auto; padding: 0.4rem; background: var(--bg2); border-radius: var(--radius); }
+	.md :global(code) { font-size: 0.85em; }
+	.md :global(h1), .md :global(h2), .md :global(h3), .md :global(h4) { font-size: 1em; margin: 0.4rem 0 0.25rem; }
+	blockquote.md { margin: 0; padding: 0.3rem 0 0.3rem 0.7rem; border-left: 3px solid var(--line); }
+	.check { list-style: none; padding: 0; margin: 0; }
+	.check li { display: flex; gap: 0.4rem; align-items: baseline; margin-bottom: 0.2rem; }
+	.timeline ol { list-style: none; padding: 0; margin: 0; }
+	.timeline li { margin-bottom: 0.2rem; }
 	.dep-group { margin-bottom: 0.3rem; }
 	.dl { font-size: 0.72rem; }
 	button.dep { display: flex; width: 100%; gap: 0.3rem; align-items: baseline; border: 0; background: none; padding: 0.1rem 0.2rem; text-align: left; color: var(--fg); border-radius: var(--radius); }

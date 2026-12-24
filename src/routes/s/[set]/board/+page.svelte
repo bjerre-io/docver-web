@@ -119,7 +119,7 @@
 	<div class="body" class:with-bead={!!openBeadRow}>
 		<div class="main">
 			{#if view === 'lists'}
-				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status" {canWrite} onChanged={reload}
+				<BoardLists beads={laneBy === 'epic' ? all.filter((b) => b.issue_type !== 'epic') : all} {filter} {lanes} open={openId} onOpen={openBead} label="Every bead of the project by status" {canWrite} onChanged={reload} {all} showWhere
 					laneTitle={(l) => (l.href ? 'Open the document' : '')} onClearFilter={() => ((filter = parseFilter(new URLSearchParams())), writeURL())} />
 			{:else if view === 'graph'}
 				{#await import('#lib/editor/graph/ProjectGraph.svelte')}

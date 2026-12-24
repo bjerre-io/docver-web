@@ -28,6 +28,9 @@ export interface Bead {
 	role: 'spec' | 'source' | 'related' | '';
 	drift: Drift | '';
 	external_ref?: string;
+	summary?: string; // the description's first line (board v2, 4)
+	blocked_by?: string[]; // open blockers' ids
+	unblocks?: number; // open beads waiting for it
 }
 
 export type Drift = 'current' | 'behind' | 'changed' | 'moved' | 'orphaned';
@@ -561,4 +564,32 @@ export function scopeToDoc(beads: Bead[], path: string): Bead[] {
 export function docProgress(beads: Bead[]): { closed: number; total: number } {
 	const one = uniqueBeads(beads).filter((b) => b.issue_type !== 'epic');
 	return { closed: one.filter((b) => b.status === 'closed').length, total: one.length };
+}
+
+/** What a card shows besides its id, title and priority (docver changes/board-v2.md
+ * 4): the description's first line, up to three labels (and how many more), the
+ * parent epic's title, the section it implements (where the board doesn't already
+ * say it), and the open beads it waits for. */
+export interface CardFacts {
+	summary: string;
+	labels: string[];
+	moreLabels: number;
+	epic: string; // the parent's title, or its id when the board doesn't have it
+	where: string; // "path › heading", or ''
+	waits: string[];
+}
+/** A Markdown line as plain text for a card: links to their text, emphasis and code marks gone. */
+const plainLine = (s: string) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|\*|_|`)(?=\S)([^*_`]*?\S)\1/g, '$2');
+export function cardFacts(b: Bead, byId: Map<string, Bead>, showWhere: boolean): CardFacts {
+	const labels = b.labels ?? [];
+	const parent = b.parent ? byId.get(b.database + '\n' + b.parent) : undefined;
+	const doc = b.path ? b.path.replace(/^.*\//, '').replace(/\.md$/, '') : '';
+	return {
+		summary: b.summary && b.summary !== b.title ? plainLine(b.summary) : '',
+		labels: labels.slice(0, 3),
+		moreLabels: Math.max(0, labels.length - 3),
+		epic: b.parent ? (parent?.title ?? b.parent) : '',
+		where: showWhere && b.ref ? [doc, b.heading].filter(Boolean).join(' › ') : '',
+		waits: b.status === 'closed' ? [] : (b.blocked_by ?? [])
+	};
 }

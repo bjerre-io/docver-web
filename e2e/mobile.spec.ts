@@ -66,6 +66,8 @@ test.describe('phone', () => {
 
 	test('the graph fits the screen and opens a bead on tap', async ({ page }) => {
 		await page.goto('/s/library/edit/spec/design.md?view=board&blayout=graph');
+		// Closed beads are folded into a stack (board v2); a tap shows them.
+		await page.locator('[data-stack]').tap();
 		await expect(page.locator('.bead-node')).toHaveCount(5);
 		await noSideScroll(page);
 		await page.locator('.bead-node[data-bead="dv-ref"]').tap();
