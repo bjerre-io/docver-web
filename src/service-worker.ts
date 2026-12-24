@@ -10,15 +10,26 @@ import { self as sw } from '$app/service-worker';
 import { immutable, assets } from '$app/manifest';
 import { version } from '$app/env';
 const CACHE = `shell-${version}`;
-const OFFLINE = '/offline.html';
+// Cloudflare serves static/offline.html at /offline (and redirects .html there); a
+// navigation can't be answered with a redirected response, so the page is fetched
+// on install and stored as a fresh response under OFFLINE.
+const OFFLINE = '/offline';
 // The build's hashed files and the static files (icons, manifest, offline page).
 // SvelteKit 3 gives them relative to the base ('_app/immutable/...'); requests are absolute.
 const abs = (f: { path: string }) => (f.path.startsWith('/') ? f.path : '/' + f.path);
-const SHELL = [...immutable.map(abs), ...assets.map(abs).filter((f) => f !== '/robots.txt')];
+const SHELL = [...immutable.map(abs), ...assets.map(abs).filter((f) => f !== '/robots.txt' && !f.endsWith('.html'))];
 const shell = new Set(SHELL);
 
 sw.addEventListener('install', (e) => {
-	e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
+	e.waitUntil(
+		caches.open(CACHE).then(async (c) => {
+			await c.addAll(SHELL);
+			for (const u of [OFFLINE, '/offline.html']) {
+				const r = await fetch(u).catch(() => null);
+				if (r?.ok) return c.put(OFFLINE, new Response(await r.blob(), { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+			}
+		})
+	);
 	// No skipWaiting here: a new version waits until the page asks (the "new version
 	// ready" bar), so a deploy never swaps code under an open editor.
 });
