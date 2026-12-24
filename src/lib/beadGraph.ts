@@ -13,6 +13,9 @@ export interface GraphEdge {
 	from: string;
 	to: string;
 	type: string;
+	/** The worst state of the blockers an edge stands for, when it isn't simply To's:
+	 * an edge moved onto a collapsed epic, or from the closed stack (board v2, 1). */
+	blocker?: string;
 }
 export interface BeadGraph {
 	set: string;
@@ -42,11 +45,16 @@ export function filterGraph(g: BeadGraph, f: BeadFilter): BeadGraph {
 	return { ...g, nodes, edges: edges.filter((e) => have.has(key(e.database, e.to))) };
 }
 
-/** Each node's column: its depth in the blocks chain (0 = nothing in the graph
- * blocks it); a cycle is cut where it closes. */
+/** Each node's column: its depth in the chain of open blocks (0 = nothing open in the
+ * graph blocks it, so the ready beads are at the left; changes/board-v2.md 3). A closed
+ * blocker no longer counts; a cycle is cut where it closes. */
 export function depths(g: BeadGraph): Map<string, number> {
+	const status = new Map(g.nodes.map((n) => [nodeKey(n), n.status]));
 	const blockers = new Map<string, string[]>();
-	for (const e of g.edges) if (e.type === 'blocks') blockers.set(key(e.database, e.from), [...(blockers.get(key(e.database, e.from)) ?? []), key(e.database, e.to)]);
+	for (const e of g.edges) {
+		if (e.type !== 'blocks' || status.get(key(e.database, e.to)) === 'closed' || status.get(key(e.database, e.from)) === 'closed') continue;
+		blockers.set(key(e.database, e.from), [...(blockers.get(key(e.database, e.from)) ?? []), key(e.database, e.to)]);
+	}
 	const d = new Map<string, number>();
 	const visiting = new Set<string>();
 	const depth = (k: string): number => {
@@ -63,20 +71,89 @@ export function depths(g: BeadGraph): Map<string, number> {
 	return d;
 }
 
-export const CARD = { w: 220, h: 78, gapX: 70, gapY: 22 };
+export const CARD = { w: 220, h: 92, gapX: 70, gapY: 22 };
 
-/** Positions: a column per depth, ordered by priority, then id. */
-export function layout(g: BeadGraph): Map<string, { x: number; y: number; col: number }> {
+/** The closed stack's node (board v2, 3): closed beads folded into one card. */
+export const STACK_ID = 'closed-stack';
+export const STACK_KEY = '\n' + STACK_ID;
+
+/** Positions: a column per depth (ready first, then priority, then id); closed beads
+ * in a last column of their own, or the closed stack there (STACK_KEY) when the
+ * graph has one. */
+export function layout(g: BeadGraph, stack = false): Map<string, { x: number; y: number; col: number }> {
 	const d = depths(g);
 	const cols = new Map<number, GraphNode[]>();
+	let last = 0;
+	for (const n of g.nodes) if (n.status !== 'closed') last = Math.max(last, d.get(nodeKey(n)) ?? 0);
+	const closedCol = g.nodes.some((n) => n.status !== 'closed') ? last + 1 : 0;
 	for (const n of g.nodes) {
-		const c = d.get(nodeKey(n)) ?? 0;
+		const c = n.status === 'closed' ? closedCol : (d.get(nodeKey(n)) ?? 0);
 		cols.set(c, [...(cols.get(c) ?? []), n]);
 	}
 	const out = new Map<string, { x: number; y: number; col: number }>();
 	for (const [c, ns] of cols) {
-		ns.sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9) || a.id.localeCompare(b.id));
+		ns.sort((a, b) => Number(b.ready) - Number(a.ready) || (a.priority ?? 9) - (b.priority ?? 9) || a.id.localeCompare(b.id));
 		ns.forEach((n, i) => out.set(nodeKey(n), { x: c * (CARD.w + CARD.gapX), y: i * (CARD.h + CARD.gapY), col: c }));
+	}
+	if (stack) out.set(STACK_KEY, { x: (g.nodes.length ? last + 1 : 0) * (CARD.w + CARD.gapX), y: 0, col: last + 1 });
+	return out;
+}
+
+/** The graph with its closed beads folded into the closed stack: they leave, and an
+ * open bead one of them blocked gets one faint arrow from the stack instead, so the
+ * history stays visible without pushing the open graph apart. */
+export function foldClosed(g: BeadGraph): { graph: BeadGraph; closed: GraphNode[] } {
+	const closed = g.nodes.filter((n) => n.status === 'closed');
+	if (!closed.length) return { graph: g, closed };
+	const gone = new Set(closed.map(nodeKey));
+	const fromStack = new Set<string>();
+	const edges: GraphEdge[] = [];
+	for (const e of g.edges) {
+		const f = gone.has(key(e.database, e.from));
+		const t = gone.has(key(e.database, e.to));
+		if (!f && !t) edges.push(e);
+		else if (!f && t && e.type === 'blocks' && !fromStack.has(key(e.database, e.from))) {
+			fromStack.add(key(e.database, e.from));
+			edges.push({ database: e.database, from: e.from, to: STACK_ID, type: 'blocks', blocker: 'closed' });
+		}
+	}
+	return { graph: { ...g, nodes: g.nodes.filter((n) => !gone.has(nodeKey(n))), edges }, closed };
+}
+
+/** An edge's source key (the blocker, where the arrow starts) and target key. */
+export function edgeEnds(e: GraphEdge): { source: string; target: string } {
+	return { source: e.to === STACK_ID ? STACK_KEY : key(e.database, e.to), target: key(e.database, e.from) };
+}
+
+/** How an edge is drawn (board v2, 1): blocks by its blocker's state, solid while it
+ * still blocks (`from-<column>`), faint dashed once the blocker is closed (`done`);
+ * discovered-from dotted without a head (`disc`). */
+export function edgeStyle(e: GraphEdge, byKey: Map<string, GraphNode>): string {
+	if (e.type !== 'blocks') return 'disc';
+	const b = byKey.get(key(e.database, e.to));
+	const st = e.blocker ?? (b ? (b.status === 'closed' ? 'closed' : boardColumn(b)) : 'open');
+	return st === 'closed' ? 'done' : 'from-' + st;
+}
+
+/** The worst of two blocker states, for an edge standing for several (blocked first). */
+export function worstBlocker(a: string | undefined, b: string): string {
+	const order = ['blocked', 'in_progress', 'open', 'ready', 'deferred', 'closed'];
+	if (a === undefined) return b;
+	const ia = order.indexOf(a), ib = order.indexOf(b);
+	return (ia < 0 ? 2 : ia) <= (ib < 0 ? 2 : ib) ? a : b;
+}
+
+/** For each node: the open beads it waits for and the open beads waiting for it,
+ * through blocks (board v2, 3). A blocker the graph doesn't have counts as open. */
+export function blockCounts(g: BeadGraph): Map<string, { waits: number; unblocks: number }> {
+	const status = new Map(g.nodes.map((n) => [nodeKey(n), n.status]));
+	const out = new Map<string, { waits: number; unblocks: number }>();
+	const at = (k: string) => out.get(k) ?? (out.set(k, { waits: 0, unblocks: 0 }), out.get(k)!);
+	for (const e of g.edges) {
+		if (e.type !== 'blocks' || e.to === STACK_ID) continue;
+		const f = key(e.database, e.from), t = key(e.database, e.to);
+		if (status.get(t) !== 'closed') at(f).waits++;
+		if (status.has(f) && status.get(f) !== 'closed') at(t).unblocks++;
 	}
 	return out;
 }

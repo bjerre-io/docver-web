@@ -1,16 +1,22 @@
 <script lang="ts">
-	// The document board's Graph (docver changes/bead-boards.md, 5): the document's beads
-	// as a dependency graph. blocks are solid arrows (blocker → blocked), discovered-from
-	// dashed; what blocks them from outside the document is faded at the left edge. Our
-	// own layered layout (a column per depth in the blocks chain); the longest chain of
-	// open beads is marked critical; hovering a bead lights what it blocks and what
-	// blocks it. Svelte Flow pans and zooms (pinch on touch); loaded only when opened.
-	import { SvelteFlow, Controls, MarkerType, type Node, type Edge } from '@xyflow/svelte';
+	// The document board's Graph (docver changes/bead-boards.md 5, changes/board-v2.md
+	// 1–3): the document's beads as a dependency graph. An arrow runs from what must
+	// finish first to what waits for it: solid in the blocker's colour while it blocks,
+	// faint and dashed once the blocker is closed; discovered-from is dotted. Ready beads
+	// stand at the left, each column one step deeper in the open chain; closed beads
+	// fold into a stack at the right. A click or tap traces a bead's chain until another
+	// is chosen, Escape or the background. Svelte Flow pans and zooms; loaded when opened.
+	import { untrack } from 'svelte';
+	import { SvelteFlow, Controls, type Node, type Edge } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
+	import './edges.css';
 	import BeadNode from './BeadNode.svelte';
+	import StackNode from './StackNode.svelte';
+	import Legend from './Legend.svelte';
 	import { Marks } from './marks.svelte.js';
 	import { GraphEdits } from './edits.svelte.js';
-	import { chain, criticalPath, edgeKey, filterGraph, layout, nodeColumn, nodeKey, type BeadGraph, type GraphNode } from '../../beadGraph.js';
+	import { fid, flowEdges } from './flow.js';
+	import { STACK_KEY, blockCounts, chain, criticalPath, filterGraph, foldClosed, layout, nodeColumn, nodeKey, type BeadGraph, type GraphNode } from '../../beadGraph.js';
 	import type { BeadFilter } from '../../beads.js';
 	interface Props {
 		load: () => Promise<BeadGraph>;
@@ -33,83 +39,102 @@
 		raw = await load();
 		await onChanged?.();
 	});
-	const g = $derived(raw ? filterGraph(raw, filter) : null);
-	const hidden = $derived(raw ? raw.nodes.filter((n) => !n.outside).length - (g?.nodes.filter((n) => !n.outside).length ?? 0) : 0);
+	let showClosed = $state(false);
+	const filtered = $derived(raw ? filterGraph(raw, filter) : null);
+	const folded = $derived(filtered && !showClosed ? foldClosed(filtered) : null);
+	const g = $derived(folded ? folded.graph : filtered);
+	const closedCount = $derived(folded?.closed.length ?? 0);
+	const hidden = $derived(raw ? raw.nodes.filter((n) => !n.outside).length - (filtered?.nodes.filter((n) => !n.outside).length ?? 0) : 0);
+	// Counts from the whole graph: a blocker the filters hide still blocks.
+	const counts = $derived(raw ? blockCounts(raw) : new Map());
 
 	const marks = new Marks();
-	const fid = (k: string) => k.replace('\n', '/');
-	const nodeTypes = { bead: BeadNode };
+	const nodeTypes = { bead: BeadNode, stack: StackNode };
 	let nodes = $state.raw([] as Node[]);
 	let edges = $state.raw([] as Edge[]);
-	let critEdges = new Set<string>();
+	let crit = new Set<string>();
 	const byFid = new Map<string, GraphNode>();
+	const byKey = $derived(new Map((raw?.nodes ?? []).map((n) => [nodeKey(n), n])));
 
-	function edgesFor(gr: BeadGraph): Edge[] {
-		const lit = marks.hover ? chain(gr, marks.hover).edges : null;
-		return gr.edges.map((e) => {
-			const k = edgeKey(e);
-			return {
-				id: fid(k).replaceAll('\n', '/'),
-				source: fid(e.database + '\n' + e.to),
-				target: fid(e.database + '\n' + e.from),
-				class: [e.type === 'blocks' ? 'blocks' : 'disc', { critical: critEdges.has(k), lit: !!lit?.has(k), dim: !!lit && !lit.has(k) }],
-				markerEnd: e.type === 'blocks' ? { type: MarkerType.ArrowClosed, width: 16, height: 16 } : undefined,
-				focusable: false, data: { type: e.type }
-			} satisfies Edge;
-		});
-	}
+	const drawEdges = (gr: BeadGraph) => (edges = flowEdges(gr, { byKey, lit: marks.focus ? chain(gr, marks.focus).edges : null, critical: crit }));
 	$effect(() => {
 		if (!g) return;
-		const pos = layout(g);
-		const crit = criticalPath(g);
-		critEdges = crit.edges;
+		const stacked = closedCount > 0;
+		const pos = layout(g, stacked);
+		const c = criticalPath(g);
+		crit = c.edges;
 		marks.critical.clear();
-		for (const k of crit.nodes) marks.critical.add(k);
+		for (const k of c.nodes) marks.critical.add(k);
 		byFid.clear();
-		nodes = g.nodes.map((n) => {
+		const ns: Node[] = g.nodes.map((n) => {
 			const k = nodeKey(n);
 			byFid.set(fid(k), n);
 			const p = pos.get(k)!;
-			return { id: fid(k), type: 'bead', position: { x: p.x, y: p.y }, data: { bead: n, key: k, marks, col: nodeColumn(n), open: () => open, connectable: canWrite }, draggable: false, connectable: canWrite, selectable: false };
+			const ct = counts.get(k);
+			return { id: fid(k), type: 'bead', position: { x: p.x, y: p.y }, data: { bead: n, key: k, marks, col: nodeColumn(n), open: () => open, connectable: canWrite, waits: ct?.waits, unblocks: ct?.unblocks }, draggable: false, connectable: canWrite, selectable: false };
 		});
-		edges = edgesFor(g);
+		if (stacked) {
+			const p = pos.get(STACK_KEY)!;
+			ns.push({ id: fid(STACK_KEY), type: 'stack', position: { x: p.x, y: p.y }, data: { count: closedCount, onExpand: () => (showClosed = true), dim: () => marks.focus !== null }, draggable: false, connectable: false, selectable: false });
+		}
+		nodes = ns;
+		untrack(relight); // hover and selection relight on their own, without a new layout
 	});
-	function hover(k: string | null) {
-		if (!g || marks.hover === k) return;
-		marks.hover = k;
+	// The traced bead follows the bead open in the panel (?bead=), so a traced view links.
+	$effect(() => {
+		const b = open && raw?.nodes.find((n) => n.id === open && !n.outside);
+		marks.selected = b ? nodeKey(b) : null;
+		untrack(relight);
+	});
+	function relight() {
+		if (!g) return;
 		marks.lit.clear();
-		if (k) for (const x of chain(g, k).nodes) marks.lit.add(x);
-		edges = edgesFor(g);
+		if (marks.focus) for (const x of chain(g, marks.focus).nodes) marks.lit.add(x);
+		drawEdges(g);
+	}
+	function hover(k: string | null) {
+		if (marks.hover === k) return;
+		marks.hover = k;
+		relight();
+	}
+	function select(b: GraphNode) {
+		marks.selected = nodeKey(b);
+		relight();
+		onOpen(b);
+	}
+	function clear() {
+		marks.hover = null;
+		marks.selected = null;
+		relight();
 	}
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && marks.selected) clear(); }} />
+
 <div class="graph">
-	<div class="legend small muted">
+	<Legend>
 		{#if canWrite}<span title="Drag from a bead's right edge to a bead it blocks; click a blocks arrow to remove it">✎ drag ● to draw a dependency</span>{/if}
 		{#if edits.status}<span class={{ bad: edits.failed }} role="status">{edits.status}</span>{/if}
-		<span><i class="solid"></i> blocks</span>
-		<span><i class="dashed"></i> discovered from</span>
-		<span><b class="crit"></b> critical path</span>
-		<span><b class="ready"></b> ready</span>
-		<span><b class="out"></b> outside this document or the filters</span>
+		<span><em class="out"></em> outside this document or the filters</span>
 		{#if hidden > 0}<span>{hidden} hidden by the filters</span>{/if}
-	</div>
+		{#if showClosed}<button class="link" onclick={() => (showClosed = false)}>Fold closed beads</button>{/if}
+	</Legend>
 	{#if error}
 		<p class="bad small pad">The graph couldn't be loaded: {error}</p>
 	{:else if !g}
 		<p class="muted small pad">Loading the graph…</p>
-	{:else if !g.nodes.length}
+	{:else if !g.nodes.length && !closedCount}
 		<p class="muted small pad">No beads match the filters.</p>
 	{:else}
 		<div class="flow">
 			<SvelteFlow bind:nodes bind:edges {nodeTypes} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.15} maxZoom={2}
 				nodesDraggable={false} nodesConnectable={canWrite && !edits.busy} elementsSelectable={false}
 				onbeforeconnect={(c) => { edits.connect(c.source, c.target); return null; }}
-				onedgeclick={({ edge }) => { if (canWrite) edits.remove(edge); }}
-				onnodeclick={({ node }) => { const b = byFid.get(node.id); if (b) onOpen(b); }}
-				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse') hover((node.data as { key: string }).key); }}
+				onedgeclick={({ edge }) => { if (canWrite && (edge.data as { type: string }).type === 'blocks') edits.remove(edge); }}
+				onnodeclick={({ node }) => { const b = byFid.get(node.id); if (b) select(b); }}
+				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse' && node.type === 'bead') hover((node.data as { key: string }).key); }}
 				onnodepointerleave={() => hover(null)}
-				onpaneclick={() => hover(null)}>
+				onpaneclick={clear}>
 				<Controls showLock={false} />
 			</SvelteFlow>
 		</div>
@@ -120,18 +145,8 @@
 	.graph { display: flex; flex-direction: column; min-height: 0; min-width: 0; height: 100%; background: var(--bg2); }
 	.flow { flex: 1; min-height: 0; position: relative; }
 	.pad { padding: 1rem; }
-	.legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; padding: 0.4rem 1rem; align-items: center; }
-	.legend span { display: inline-flex; gap: 0.35rem; align-items: center; }
-	.legend i { display: inline-block; width: 22px; border-top: 2px solid var(--muted); }
-	.legend i.dashed { border-top-style: dashed; }
-	.legend b { display: inline-block; width: 12px; height: 10px; border-radius: 3px; border: 1px solid var(--line); }
-	.legend b.crit { box-shadow: 0 0 0 2px var(--accent); }
-	.legend b.ready { border: 2px solid var(--ok, #2da44e); }
-	.legend b.out { border-style: dashed; opacity: 0.5; }
+	em.out { display: inline-block; width: 12px; height: 10px; border-radius: 3px; border: 1px dashed var(--line); opacity: 0.6; }
+	button.link { border: 0; background: none; padding: 0; color: var(--accent); }
 	.flow :global(.svelte-flow) { --xy-background-color: var(--bg2); }
 	.flow :global(.svelte-flow__node) { border: 0; padding: 0; background: none; box-shadow: none; }
-	.flow :global(.svelte-flow__edge.disc path) { stroke-dasharray: 5 4; }
-	.flow :global(.svelte-flow__edge.critical path) { stroke: var(--accent); stroke-width: 2.5; }
-	.flow :global(.svelte-flow__edge.lit path) { stroke: var(--fg); stroke-width: 2.5; }
-	.flow :global(.svelte-flow__edge.dim) { opacity: 0.2; }
 </style>

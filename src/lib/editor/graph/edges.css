@@ -1,0 +1,15 @@
+/* The Graph's edges (changes/board-v2.md 1), shared by both graphs. */
+.svelte-flow__edge.dep path { stroke-width: 1.6; }
+.svelte-flow__edge.from-ready path { stroke: #2da44e; }
+.svelte-flow__edge.from-open path { stroke: #6e7781; }
+.svelte-flow__edge.from-in_progress path { stroke: #d29922; }
+.svelte-flow__edge.from-blocked path { stroke: #cf222e; }
+.svelte-flow__edge.from-deferred path { stroke: #8c959f; }
+.svelte-flow__edge.done { opacity: 0.4; }
+.svelte-flow__edge.done path { stroke: #8c959f; stroke-dasharray: 6 4; stroke-width: 1.2; }
+.svelte-flow__edge.disc path { stroke: #8c959f; stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 1.6; }
+/* The critical path is marked by thickness (and its nodes outlined), so the arrow keeps its blocker colour. */
+.svelte-flow__edge.critical path { stroke-width: 3.2; }
+.svelte-flow__edge.lit { opacity: 1; }
+.svelte-flow__edge.lit path { stroke-width: 2.8; }
+.svelte-flow__edge.dim { opacity: 0.12; }

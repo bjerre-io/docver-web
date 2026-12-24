@@ -3,11 +3,12 @@
 // children; ELK lays it out (in a worker). Pure: what to show and the ELK graph;
 // the component runs ELK and Svelte Flow draws.
 import type { ElkNode } from 'elkjs/lib/elk-api.js';
-import { CARD, DRAWN, nodeKey, type BeadGraph, type GraphEdge, type GraphNode } from './beadGraph.js';
+import { CARD, DRAWN, STACK_ID, STACK_KEY, nodeKey, worstBlocker, type BeadGraph, type GraphEdge, type GraphNode } from './beadGraph.js';
+import { boardColumn } from './beads.js';
 
 export interface ShownNode {
 	key: string;
-	kind: 'bead' | 'epic' | 'group'; // group: an expanded epic, a box
+	kind: 'bead' | 'epic' | 'group' | 'stack'; // group: an expanded epic, a box; stack: the closed beads
 	bead: GraphNode;
 	group?: string; // the expanded epic it sits in
 	total?: number; // an epic's children
@@ -51,7 +52,9 @@ export function collapse(g: BeadGraph, expanded: Set<string>): Shown {
 	// Groups first, outer before inner, so Svelte Flow sees a parent before its children.
 	const depth = (s: ShownNode) => anc.get(s.key)!.length;
 	nodes.sort((a, b) => Number(b.kind === 'group') - Number(a.kind === 'group') || (a.kind === 'group' ? depth(a) - depth(b) : 0));
-	const seen = new Set<string>();
+	// An edge moved onto a collapsed epic is drawn by the worst of the blockers it
+	// stands for (changes/board-v2.md 1), not by the epic's own state.
+	const seen = new Map<string, GraphEdge>();
 	const edges: GraphEdge[] = [];
 	for (const e of g.edges) {
 		if (!DRAWN.has(e.type)) continue;
@@ -59,9 +62,16 @@ export function collapse(g: BeadGraph, expanded: Set<string>): Shown {
 		const to = rep(e.database + '\n' + e.to);
 		if (from === to || !byKey.has(from) || !byKey.has(to)) continue;
 		const id = `${from}\n${to}\n${e.type}`;
-		if (seen.has(id)) continue;
-		seen.add(id);
-		edges.push({ database: e.database, from: byKey.get(from)!.id, to: byKey.get(to)!.id, type: e.type });
+		const b = byKey.get(e.database + '\n' + e.to);
+		const st = b ? (b.status === 'closed' ? 'closed' : boardColumn(b)) : 'open';
+		const had = seen.get(id);
+		if (had) {
+			had.blocker = worstBlocker(had.blocker, st);
+			continue;
+		}
+		const out: GraphEdge = { database: e.database, from: byKey.get(from)!.id, to: byKey.get(to)!.id, type: e.type, blocker: st };
+		seen.set(id, out);
+		edges.push(out);
 	}
 	return { nodes, graph: { ...g, nodes: shown, edges } };
 }
@@ -73,6 +83,7 @@ export const GROUP_PAD = { top: 40, side: 14 };
 export function elkGraph(s: Shown): ElkNode {
 	const elk = new Map<string, ElkNode>();
 	for (const n of s.nodes) {
+		if (n.kind === 'stack') continue;
 		elk.set(n.key, n.kind === 'group'
 			? { id: n.key, children: [], layoutOptions: { 'elk.padding': `[top=${GROUP_PAD.top},left=${GROUP_PAD.side},bottom=${GROUP_PAD.side},right=${GROUP_PAD.side}]` } }
 			: { id: n.key, width: CARD.w, height: CARD.h });
@@ -82,12 +93,15 @@ export function elkGraph(s: Shown): ElkNode {
 		layoutOptions: {
 			'elk.algorithm': 'layered', 'elk.direction': 'RIGHT', 'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
 			'elk.layered.spacing.nodeNodeBetweenLayers': String(CARD.gapX), 'elk.spacing.nodeNode': String(CARD.gapY),
-			'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF'
+			'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+			// Beads nothing blocks in the first layer: ready at the left (board v2, 3).
+			'elk.layered.layering.strategy': 'LONGEST_PATH_SOURCE'
 		},
 		children: [],
-		edges: s.graph.edges.map((e) => ({ id: `${e.database}\n${e.from}\n${e.to}\n${e.type}`, sources: [e.database + '\n' + e.to], targets: [e.database + '\n' + e.from] }))
+		// The closed stack is placed by the component, after the open graph.
+		edges: s.graph.edges.filter((e) => elk.has(e.database + '\n' + e.to) && elk.has(e.database + '\n' + e.from)).map((e) => ({ id: `${e.database}\n${e.from}\n${e.to}\n${e.type}`, sources: [e.database + '\n' + e.to], targets: [e.database + '\n' + e.from] }))
 	};
-	for (const n of s.nodes) (n.group && elk.has(n.group) ? elk.get(n.group)!.children! : root.children!).push(elk.get(n.key)!);
+	for (const n of s.nodes) if (elk.has(n.key)) (n.group && elk.has(n.group) ? elk.get(n.group)!.children! : root.children!).push(elk.get(n.key)!);
 	return root;
 }
 
@@ -102,4 +116,25 @@ export function positions(root: ElkNode): Map<string, { x: number; y: number; w:
 	};
 	walk(root);
 	return out;
+}
+
+/** The shown graph with closed beads and collapsed closed epics folded into the
+ * closed stack (changes/board-v2.md 3); expanded epics stay, as boxes. */
+export function foldShown(s: Shown, stackBead: GraphNode): Shown & { closedCount: number } {
+	const gone = new Set(s.nodes.filter((n) => n.kind !== 'group' && n.bead.status === 'closed').map((n) => n.key));
+	if (!gone.size) return { ...s, closedCount: 0 };
+	const fromStack = new Set<string>();
+	const edges: GraphEdge[] = [];
+	for (const e of s.graph.edges) {
+		const f = gone.has(e.database + '\n' + e.from);
+		const t = gone.has(e.database + '\n' + e.to);
+		if (!f && !t) edges.push(e);
+		else if (!f && t && e.type === 'blocks' && !fromStack.has(e.database + '\n' + e.from)) {
+			fromStack.add(e.database + '\n' + e.from);
+			edges.push({ database: e.database, from: e.from, to: STACK_ID, type: 'blocks', blocker: 'closed' });
+		}
+	}
+	const nodes = s.nodes.filter((n) => !gone.has(n.key));
+	nodes.push({ key: STACK_KEY, kind: 'stack', bead: stackBead, total: gone.size });
+	return { nodes, graph: { ...s.graph, nodes: s.graph.nodes.filter((n) => !gone.has(nodeKey(n))), edges }, closedCount: gone.size };
 }

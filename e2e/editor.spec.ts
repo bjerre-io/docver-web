@@ -651,18 +651,35 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await page.getByRole('button', { name: 'Full width' }).click();
 	await expect(page.locator('aside.side')).toBeVisible();
 	// Graph: the blocks chain dv-loose (outside the document, faded) → dv-pay → dv-ref in
-	// three columns, marked critical; hover lights the chain; a node opens the bead.
+	// three columns, marked critical; closed beads folded into a stack until shown
+	// (board v2, 3); the legend says what an arrow means; counts on the nodes; hover
+	// lights the chain, a click traces it until Escape (board v2, 2); a node opens the bead.
 	await page.getByRole('button', { name: 'Graph', exact: true }).click();
 	await expect(page).toHaveURL(/blayout=graph/);
 	const node = (id: string) => page.locator(`.bead-node[data-bead="${id}"]`);
+	const stack = page.locator('[data-stack]');
+	await expect(stack).toBeVisible();
+	await expect(page.locator('.legend')).toContainText('B waits for A');
+	const folded = await page.locator('.bead-node').count();
+	expect(folded).toBeLessThan(5);
+	await expect(stack).toContainText(`Closed (${5 - folded})`);
+	await stack.click();
 	await expect(page.locator('.bead-node')).toHaveCount(5);
 	await expect(node('dv-loose')).toHaveClass(/outside/);
 	await expect(node('dv-ref')).toHaveClass(/ready/);
 	await expect(page.locator('.bead-node.critical')).toHaveCount(3);
-	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(2);
+	await expect(page.locator('.svelte-flow__edge.dep:not(.disc)')).toHaveCount(2);
+	await expect(page.locator('.svelte-flow__edge.dep.from-open, .svelte-flow__edge.dep.from-in_progress, .svelte-flow__edge.dep.from-ready, .svelte-flow__edge.dep.from-blocked')).toHaveCount(2);
+	await expect(node('dv-pay')).toContainText('waits for 1');
+	await expect(node('dv-pay')).toContainText('unblocks 1');
 	const x = async (id: string) => (await node(id).boundingBox())!.x;
 	expect(await x('dv-loose')).toBeLessThan(await x('dv-pay'));
 	expect(await x('dv-pay')).toBeLessThan(await x('dv-ref'));
+	// Refunds is open in the panel from the Lists, so its chain is traced already.
+	await page.mouse.move(5, 5); // off the bead that took the stack's place
+	await expect(node('dv-ref')).toHaveClass(/traced/);
+	await page.keyboard.press('Escape');
+	await expect(page.locator('.bead-node.dim')).toHaveCount(0);
 	await node('dv-pay').hover();
 	await expect(node('dv-card')).toHaveClass(/dim/);
 	await expect(node('dv-ref')).toHaveClass(/lit/);
@@ -671,8 +688,17 @@ test('beads: the Beads tab and its filters, heading chips, task status, outline 
 	await node('dv-ref').click();
 	await expect(page.locator('aside.side .bead-view h3')).toContainText('Refunds');
 	await expect(node('dv-ref')).toHaveClass(/\bopen\b/);
+	// Traced: the chain stays lit after the mouse leaves; Escape clears it.
+	await page.mouse.move(5, 5);
+	await expect(node('dv-ref')).toHaveClass(/traced/);
+	await expect(node('dv-card')).toHaveClass(/dim/);
+	await expect(node('dv-pay')).toHaveClass(/lit/);
+	await page.keyboard.press('Escape');
+	await expect(page.locator('.bead-node.dim')).toHaveCount(0);
+	await page.locator('.legend').getByRole('button', { name: 'Fold closed beads' }).click();
+	await expect(page.locator('.bead-node')).toHaveCount(folded);
 	await page.reload();
-	await expect(page.locator('.bead-node')).toHaveCount(5);
+	await expect(page.locator('.bead-node')).toHaveCount(folded);
 	await page.getByRole('button', { name: 'Lists', exact: true }).click();
 	await expect(page).not.toHaveURL(/blayout/);
 	// A lane's section label goes back to the document at that heading.
@@ -739,13 +765,14 @@ test('the project board: lanes by epic or document, epics with progress, gaps, a
 	await expect(page).toHaveURL(/pview=graph/);
 	const epicNode = page.locator('.epic-node[data-epic="dv-epic"]');
 	await expect(epicNode).toContainText('1/3');
+	await page.locator('[data-stack]').click(); // show the closed beads too
 	await expect(page.locator('.bead-node')).toHaveCount(2); // dv-doc, dv-loose
-	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(1); // dv-loose blocks the epic (dv-pay)
+	await expect(page.locator('.svelte-flow__edge.dep:not(.disc)')).toHaveCount(1); // dv-loose blocks the epic (dv-pay)
 	await epicNode.click();
 	const box = page.locator('.epic-box[data-epic="dv-epic"]');
 	await expect(box).toBeVisible();
 	await expect(page.locator('.bead-node')).toHaveCount(5);
-	await expect(page.locator('.svelte-flow__edge.blocks')).toHaveCount(2); // dv-loose → dv-pay → dv-ref
+	await expect(page.locator('.svelte-flow__edge.dep:not(.disc)')).toHaveCount(2); // dv-loose → dv-pay → dv-ref
 	const inBox = async (id: string) => {
 		const b = (await box.boundingBox())!;
 		const n = (await page.locator(`.bead-node[data-bead="${id}"]`).boundingBox())!;
@@ -828,7 +855,7 @@ test('writing beads: drag a card to claim and close it, edit priority and assign
 	// The Graph: drag from a bead's right handle to another to draw "blocks"; click
 	// the arrow to remove it.
 	await page.getByRole('button', { name: 'Graph', exact: true }).click();
-	const edgesNow = page.locator('.svelte-flow__edge.blocks');
+	const edgesNow = page.locator('.svelte-flow__edge.dep:not(.disc)');
 	await expect(page.locator('.bead-node[data-bead="tr-ship"]')).toBeVisible();
 	const before = await edgesNow.count();
 	const handle = (await page.locator('.bead-node[data-bead="tr-docs"] .svelte-flow__handle-right').boundingBox())!;
@@ -841,7 +868,7 @@ test('writing beads: drag a card to claim and close it, edit priority and assign
 	await expect(page.getByRole('status')).toHaveText('tr-docs now blocks tr-ship');
 	await expect(edgesNow).toHaveCount(before + 1);
 	page.once('dialog', (d) => d.accept());
-	await page.locator('.svelte-flow__edge.blocks[data-id*="tr-ship/tr-docs"] .svelte-flow__edge-interaction').click({ force: true });
+	await page.locator('.svelte-flow__edge.dep[data-id*="tr-ship/tr-docs"] .svelte-flow__edge-interaction').click({ force: true });
 	await expect(page.getByRole('status')).toHaveText('tr-docs no longer blocks tr-ship');
 	await expect(edgesNow).toHaveCount(before);
 });

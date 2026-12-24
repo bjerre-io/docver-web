@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { collapse, elkGraph, positions } from './projectGraph.js';
+import { collapse, elkGraph, foldShown, positions } from './projectGraph.js';
+import { STACK_ID, STACK_KEY } from './beadGraph.js';
 import type { BeadGraph, GraphNode } from './beadGraph.js';
 
 const n = (id: string, more: Partial<GraphNode> = {}): GraphNode => ({
@@ -47,5 +48,27 @@ describe('project graph', () => {
 		const p = positions({ id: 'root', children: [{ id: 'g', x: 10, y: 20, width: 300, height: 200, children: [{ id: 'a', x: 14, y: 40, width: 220, height: 78 }] }] });
 		expect(p.get('a')).toEqual({ x: 14, y: 40, w: 220, h: 78 });
 		expect(p.get('g')!.w).toBe(300);
+	});
+});
+
+describe('project graph, board v2', () => {
+	it('draws an edge moved onto a collapsed epic by its worst blocker', () => {
+		const h: BeadGraph = {
+			set: 's',
+			nodes: [n('E', { issue_type: 'epic' }), n('a', { parent: 'E', status: 'closed' }), n('b', { parent: 'E', status: 'in_progress' }), n('z')],
+			edges: [{ database: 'db', from: 'z', to: 'a', type: 'blocks' }, { database: 'db', from: 'z', to: 'b', type: 'blocks' }]
+		};
+		const s = collapse(h, new Set());
+		expect(s.graph.edges).toEqual([{ database: 'db', from: 'z', to: 'E', type: 'blocks', blocker: 'in_progress' }]);
+	});
+	it('folds closed beads into the stack, which ELK leaves out', () => {
+		const s = foldShown(collapse(g, new Set([k('E')])), n('closed-stack', { status: 'closed' }));
+		expect(s.closedCount).toBe(1);
+		expect(s.nodes.map((x) => `${x.bead.id}:${x.kind}`)).toEqual(['E:group', 'a:bead', 'F:epic', 'd:bead', 'closed-stack:stack']);
+		// b (closed) blocked a and d: one arrow each from the stack
+		expect(s.graph.edges.filter((e) => e.to === STACK_ID).map((e) => e.from).sort()).toEqual(['a', 'd']);
+		const elk = elkGraph(s);
+		expect(elk.children!.map((c) => c.id)).not.toContain(STACK_KEY);
+		expect(elk.edges!.every((e) => !e.sources[0].endsWith(STACK_ID))).toBe(true);
 	});
 });

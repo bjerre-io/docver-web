@@ -22,7 +22,7 @@
 		</div>
 	</div>
 {:else}
-	<div class={['epic-node', data.bead.status, { critical: m.critical.has(data.key), lit: m.hover !== null && m.lit.has(data.key), dim: m.hover !== null && !m.lit.has(data.key) }]}
+	<div class={['epic-node', data.bead.status, { critical: m.critical.has(data.key), lit: m.focus !== null && m.lit.has(data.key), dim: m.focus !== null && !m.lit.has(data.key) }]}
 		data-epic={data.bead.id} title="Click to show its beads">
 		<Handle type="target" position={Position.Left} isConnectable={false} />
 		<div class="top"><span class="g">{glyph(data.bead.status)}</span><code>{data.bead.id}</code><span class="tag">epic</span><span class="count">{data.closed}/{data.total}</span></div>
@@ -33,7 +33,7 @@
 {/if}
 
 <style>
-	.epic-node { width: 220px; height: 78px; box-sizing: border-box; overflow: hidden; padding: 0.4rem 0.55rem; font-size: 0.82rem; background: var(--bg); color: var(--fg); border: 2px solid var(--accent); border-radius: var(--radius); cursor: pointer; transition: opacity 0.12s; }
+	.epic-node { width: 220px; height: 92px; box-sizing: border-box; overflow: hidden; padding: 0.4rem 0.55rem; font-size: 0.82rem; background: var(--bg); color: var(--fg); border: 2px solid var(--accent); border-radius: var(--radius); cursor: pointer; transition: opacity 0.12s; }
 	.epic-node.closed { opacity: 0.6; }
 	.epic-node.critical { box-shadow: 0 0 0 2px var(--accent); }
 	.epic-node.dim { opacity: 0.25; }

@@ -1,19 +1,26 @@
 <script lang="ts">
-	// The project board's Graph (docver changes/bead-boards.md, 6): every bead of the
-	// project with epics collapsed to single nodes; a click expands one into a box
-	// around its children (its header collapses it). ELK lays it out in a web worker,
-	// loaded with the graph only. Critical path and hover as in the document's graph.
-	import { SvelteFlow, Controls, MarkerType, type Node, type Edge } from '@xyflow/svelte';
+	// The project board's Graph (docver changes/bead-boards.md 6, changes/board-v2.md
+	// 1–3): every bead of the project with epics collapsed to single nodes; a click on
+	// an epic expands it into a box around its children (its header collapses it). ELK
+	// lays it out in a web worker, beads nothing blocks in its first layer; closed beads
+	// fold into a stack after the open graph. Arrows, counts and tracing as in the
+	// document's graph; an arrow onto a collapsed epic is drawn by its worst blocker.
+	import { untrack } from 'svelte';
+	import { SvelteFlow, Controls, type Node, type Edge } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
+	import './edges.css';
 	import ELK from 'elkjs/lib/elk-api.js';
 	import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker';
 	import { SvelteSet } from 'svelte/reactivity';
 	import BeadNode from './BeadNode.svelte';
 	import EpicNode from './EpicNode.svelte';
+	import StackNode from './StackNode.svelte';
+	import Legend from './Legend.svelte';
 	import { Marks } from './marks.svelte.js';
 	import { GraphEdits } from './edits.svelte.js';
-	import { chain, criticalPath, filterGraph, nodeColumn, type BeadGraph, type GraphNode } from '../../beadGraph.js';
-	import { collapse, elkGraph, positions } from '../../projectGraph.js';
+	import { fid, flowEdges } from './flow.js';
+	import { CARD, STACK_KEY, blockCounts, chain, criticalPath, edgeKey, filterGraph, nodeColumn, nodeKey, type BeadGraph, type GraphNode } from '../../beadGraph.js';
+	import { collapse, elkGraph, foldShown, positions } from '../../projectGraph.js';
 	import type { BeadFilter } from '../../beads.js';
 	interface Props {
 		load: () => Promise<BeadGraph>;
@@ -40,11 +47,19 @@
 	});
 	const expanded = new SvelteSet<string>();
 	const toggle = (k: string) => (expanded.has(k) ? expanded.delete(k) : expanded.add(k));
-	const shown = $derived(raw ? collapse(filterGraph(raw, filter), expanded) : null);
+	let showClosed = $state(false);
+	const stackBead = { database: '', id: 'closed-stack', title: 'Closed', status: 'closed', issue_type: 'stack', ready: false, updated_at: '', ref: '', path: '', section: '', role: '', drift: '', refs: [] } as GraphNode;
+	const shown = $derived.by(() => {
+		if (!raw) return null;
+		const c = collapse(filterGraph(raw, filter), expanded);
+		return showClosed ? { ...c, closedCount: 0 } : foldShown(c, stackBead);
+	});
+	const counts = $derived(raw ? blockCounts(raw) : new Map());
+	const byKey = $derived(new Map((raw?.nodes ?? []).map((n) => [nodeKey(n), n])));
+	const real = $derived(new Set((raw?.edges ?? []).map(edgeKey)));
 
 	const marks = new Marks();
-	const fid = (k: string) => k.replace('\n', '/');
-	const nodeTypes = { bead: BeadNode, epic: EpicNode };
+	const nodeTypes = { bead: BeadNode, epic: EpicNode, stack: StackNode };
 	let nodes = $state.raw([] as Node[]);
 	let edges = $state.raw([] as Edge[]);
 	let laidOut = $state(false);
@@ -52,19 +67,6 @@
 	const byFid = new Map<string, GraphNode>();
 	let run = 0;
 
-	function edgesFor(g: BeadGraph): Edge[] {
-		// An edge moved onto a collapsed epic isn't one to remove: expand the epic first.
-		const real = new Set((raw?.edges ?? []).map((e) => `${e.database}\n${e.from}\n${e.to}\n${e.type}`));
-		const lit = marks.hover ? chain(g, marks.hover).edges : null;
-		return g.edges.map((e) => {
-			const k = `${e.database}\n${e.from}\n${e.to}\n${e.type}`;
-			return {
-				id: k.replaceAll('\n', '/'), source: fid(e.database + '\n' + e.to), target: fid(e.database + '\n' + e.from),
-				class: [e.type === 'blocks' ? 'blocks' : 'disc', { critical: crit.edges.has(k), lit: !!lit?.has(k), dim: !!lit && !lit.has(k) }],
-				markerEnd: e.type === 'blocks' ? { type: MarkerType.ArrowClosed, width: 16, height: 16 } : undefined, focusable: false, zIndex: 1, data: { type: real.has(k) ? e.type : 'moved' }
-			} satisfies Edge;
-		});
-	}
 	$effect(() => {
 		const s = shown;
 		if (!s) return;
@@ -75,45 +77,71 @@
 		elk.layout(elkGraph(s)).then((laid) => {
 			if (mine !== run) return; // a newer layout is on its way
 			const pos = positions(laid);
+			let right = 0;
+			for (const [k, p] of pos) if (!s.nodes.find((n) => n.key === k)?.group) right = Math.max(right, p.x + p.w);
 			byFid.clear();
 			nodes = s.nodes.map((n) => {
-				const p = pos.get(n.key) ?? { x: 0, y: 0, w: 220, h: 78 };
+				if (n.kind === 'stack') {
+					return { id: fid(STACK_KEY), type: 'stack', position: { x: right ? right + CARD.gapX : 0, y: 0 }, data: { count: n.total, onExpand: () => (showClosed = true), dim: () => marks.focus !== null }, draggable: false, connectable: false, selectable: false };
+				}
+				const p = pos.get(n.key) ?? { x: 0, y: 0, w: CARD.w, h: CARD.h };
 				byFid.set(fid(n.key), n.bead);
 				const base = { id: fid(n.key), position: { x: p.x, y: p.y }, parentId: n.group ? fid(n.group) : undefined, draggable: false, connectable: false, selectable: false };
-				if (n.kind === 'bead') return { ...base, connectable: canWrite, type: 'bead', data: { bead: n.bead, key: n.key, marks, col: nodeColumn(n.bead), open: () => open, connectable: canWrite } };
+				const ct = counts.get(n.key);
+				if (n.kind === 'bead') return { ...base, connectable: canWrite, type: 'bead', data: { bead: n.bead, key: n.key, marks, col: nodeColumn(n.bead), open: () => open, connectable: canWrite, waits: ct?.waits, unblocks: ct?.unblocks } };
 				const data = { bead: n.bead, key: n.key, marks, total: n.total, closed: n.closed, expanded: n.kind === 'group', onToggle: () => toggle(n.key), onOpen: () => onOpen(n.bead) };
 				return n.kind === 'group' ? { ...base, type: 'epic', data, style: `width:${p.w}px;height:${p.h}px`, zIndex: -1 } : { ...base, type: 'epic', data };
 			});
-			edges = edgesFor(s.graph);
+			untrack(relight);
 			laidOut = true;
 		}, (e) => (error = String(e?.message ?? e)));
 	});
-	function hover(k: string | null) {
-		if (!shown || marks.hover === k) return;
-		marks.hover = k;
+	// The traced bead follows the bead open in the panel (?bead=).
+	$effect(() => {
+		const b = open && raw?.nodes.find((n) => n.id === open);
+		marks.selected = b ? nodeKey(b) : null;
+		untrack(relight);
+	});
+	function relight() {
+		if (!shown) return;
 		marks.lit.clear();
-		if (k) for (const x of chain(shown.graph, k).nodes) marks.lit.add(x);
-		edges = edgesFor(shown.graph);
+		const lit = marks.focus ? chain(shown.graph, marks.focus) : null;
+		if (lit) for (const x of lit.nodes) marks.lit.add(x);
+		edges = flowEdges(shown.graph, { byKey, lit: lit?.edges ?? null, critical: crit.edges, real });
+	}
+	function hover(k: string | null) {
+		if (marks.hover === k) return;
+		marks.hover = k;
+		relight();
+	}
+	function clear() {
+		marks.hover = null;
+		marks.selected = null;
+		relight();
 	}
 	function clicked(id: string) {
 		const b = byFid.get(id);
 		const n = shown?.nodes.find((x) => fid(x.key) === id);
-		if (!b || !n || n.kind === 'group') return;
+		if (!b || !n || n.kind === 'group' || n.kind === 'stack') return;
 		if (n.kind === 'epic') toggle(n.key);
-		else onOpen(b);
+		else {
+			marks.selected = n.key;
+			relight();
+			onOpen(b);
+		}
 	}
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && marks.selected) clear(); }} />
+
 <div class="graph">
-	<div class="legend small muted">
+	<Legend>
 		{#if canWrite}<span title="Drag from a bead's right edge to a bead it blocks; click a blocks arrow to remove it">✎ drag ● to draw a dependency</span>{/if}
 		{#if edits.status}<span class={{ bad: edits.failed }} role="status">{edits.status}</span>{/if}
-		<span><i class="solid"></i> blocks</span>
-		<span><i class="dashed"></i> discovered from</span>
-		<span><b class="crit"></b> critical path</span>
-		<span><b class="epic"></b> epic: click to show its beads</span>
+		<span><em class="epic"></em> epic: click to show its beads</span>
 		{#if expanded.size}<button class="link" onclick={() => expanded.clear()}>Collapse all</button>{/if}
-	</div>
+		{#if showClosed}<button class="link" onclick={() => (showClosed = false)}>Fold closed beads</button>{/if}
+	</Legend>
 	{#if error}
 		<p class="bad small pad">The graph couldn't be laid out: {error}</p>
 	{:else if !shown || !laidOut}
@@ -127,9 +155,9 @@
 				onbeforeconnect={(c) => { edits.connect(c.source, c.target); return null; }}
 				onedgeclick={({ edge }) => { if (canWrite) edits.remove(edge); }}
 				onnodeclick={({ node }) => clicked(node.id)}
-				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse' && (node.type === 'bead' || (node.data as { expanded?: boolean }).expanded === false)) hover((node.data as { key: string }).key); }}
+				onnodepointerenter={({ node, event }) => { if (event.pointerType === 'mouse' && (node.type === 'bead' || (node.type === 'epic' && (node.data as { expanded?: boolean }).expanded === false))) hover((node.data as { key: string }).key); }}
 				onnodepointerleave={() => hover(null)}
-				onpaneclick={() => hover(null)}>
+				onpaneclick={clear}>
 				<Controls showLock={false} />
 			</SvelteFlow>
 		</div>
@@ -140,18 +168,8 @@
 	.graph { display: flex; flex-direction: column; min-height: 0; min-width: 0; height: 100%; background: var(--bg2); }
 	.flow { flex: 1; min-height: 0; position: relative; }
 	.pad { padding: 1rem; }
-	.legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; padding: 0.4rem 1rem; align-items: center; }
-	.legend span { display: inline-flex; gap: 0.35rem; align-items: center; }
-	.legend i { display: inline-block; width: 22px; border-top: 2px solid var(--muted); }
-	.legend i.dashed { border-top-style: dashed; }
-	.legend b { display: inline-block; width: 12px; height: 10px; border-radius: 3px; border: 1px solid var(--line); }
-	.legend b.crit { box-shadow: 0 0 0 2px var(--accent); }
-	.legend b.epic { border: 2px solid var(--accent); }
+	em.epic { display: inline-block; width: 12px; height: 10px; border-radius: 3px; border: 2px solid var(--accent); }
 	button.link { border: 0; background: none; padding: 0; color: var(--accent); }
 	.flow :global(.svelte-flow) { --xy-background-color: var(--bg2); }
 	.flow :global(.svelte-flow__node) { border: 0; padding: 0; background: none; box-shadow: none; }
-	.flow :global(.svelte-flow__edge.disc path) { stroke-dasharray: 5 4; }
-	.flow :global(.svelte-flow__edge.critical path) { stroke: var(--accent); stroke-width: 2.5; }
-	.flow :global(.svelte-flow__edge.lit path) { stroke: var(--fg); stroke-width: 2.5; }
-	.flow :global(.svelte-flow__edge.dim) { opacity: 0.2; }
 </style>
