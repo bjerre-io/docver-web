@@ -61,6 +61,27 @@ test('type, autosave a draft, preview, Mermaid, commit', async ({ page }) => {
 	expect(after.body.mine).toEqual([]);
 });
 
+test('a draft that cannot be saved is sent again with pauses, and at once when one comes back', async ({ page }) => {
+	const FILE = /\/drafts\/file\?/;
+	let sent = 0;
+	await page.route(FILE, (r) => {
+		if (r.request().method() !== 'PUT') return r.fallback();
+		sent++;
+		return r.fulfill({ status: 401, json: { title: 'Sign in again' } });
+	});
+	await page.goto(editURL('spec/design.md'));
+	await expect(page.locator('.cm-editor')).toBeVisible();
+	await typeAtEnd(page, '\n\nTyped while signed out.\n');
+	await expect(status(page)).toHaveText(/Offline, \d+ edits? kept/, { timeout: 15_000 });
+	await page.waitForTimeout(12_000); // again after 5 seconds, then after 10 more
+	expect(sent).toBe(2);
+
+	await page.unroute(FILE);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(status(page)).toHaveText(/Saved · not committed/, { timeout: 4000 });
+	await discardMine(page);
+});
+
 test('lint marks a broken wiki link', async ({ page }) => {
 	await page.goto(editURL('spec/design.md'));
 	await split(page);

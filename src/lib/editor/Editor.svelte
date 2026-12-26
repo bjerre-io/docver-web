@@ -237,6 +237,7 @@
 	let firstPending = 0;
 	let saving = false;
 	let again = false;
+	let failed = 0; // saves in a row that didn't arrive
 
 	function changed(t: string) {
 		text = t;
@@ -252,6 +253,21 @@
 		const now = Date.now();
 		firstPending ||= now;
 		saveTimer = setTimeout(save, Math.min(delay, Math.max(0, firstPending + 5000 - now)));
+	}
+
+	/** Tries a save that didn't arrive again: after 5 seconds, then longer each time, up to a
+	 * minute. Not by schedule(), whose limit counts from the first unsaved edit and has long
+	 * passed by then: it would try again at once, without end. */
+	function retry() {
+		clearTimeout(saveTimer);
+		firstPending = 0;
+		saveTimer = setTimeout(save, Math.min(60_000, 5000 * 2 ** failed++));
+	}
+	/** Back in this tab, perhaps from signing in in another one, or the network is back. */
+	function back() {
+		if (status !== 'offline' || document.hidden) return;
+		clearTimeout(saveTimer);
+		save();
 	}
 
 	async function save(): Promise<void> {
@@ -293,7 +309,7 @@
 			} else {
 				status = 'offline';
 				message = e instanceof HttpError && e.status === 401 ? 'Signed out: sign in again in another tab; edits are kept here.' : '';
-				schedule(5000);
+				retry();
 			}
 		} finally {
 			saving = false;
@@ -306,6 +322,7 @@
 
 	function done(t: string) {
 		firstPending = 0;
+		failed = 0;
 		if (text === t) {
 			queued = 0;
 			status = 'saved';
@@ -1027,7 +1044,8 @@
 	const othersHere = $derived(others.filter((o) => o.paths.includes(path)));
 </script>
 
-<svelte:window onbeforeunload={beforeUnload} onkeydown={keydown} />
+<svelte:window onbeforeunload={beforeUnload} onkeydown={keydown} ononline={back} />
+<svelte:document onvisibilitychange={back} />
 
 <div class="shell">
 	<div class="bar">
